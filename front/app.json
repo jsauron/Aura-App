@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Aura App",
+    "slug": "aura-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "bundleIdentifier": "com.jsauron.aura", "supportsTablet": false },
+    "plugins": [
+      "expo-notifications",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choisis ta photo de profil Aura.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
+    ]
+  }
+}
