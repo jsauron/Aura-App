@@ -29,7 +29,7 @@ test("Cercle, limites, historique et notification", async (t) => {
   await call("push", b, { push: "ExpoPushToken[abc123]" });
   await call("change", a, change);
   const [push] = JSON.parse(mock.mock.calls[0].arguments[1].body);
-  assert.equal(push.title, "Oh non, Jeanne vous a retiré 20 points d’aura");
+  assert.equal(push.title, "💀 Jeanne vient de vous retirer 20 points d’aura");
   assert.equal(push.body, change.reason);
   const state = await call("state", b);
   assert.equal(state.me.score, 80);
@@ -45,4 +45,52 @@ test("Cercle, limites, historique et notification", async (t) => {
   await call("change", a, change, 403);
   await call("logout", a);
   await call("state", a, {}, 401);
+});
+test("Réactions, recours et défis entre amis", async () => {
+  const user = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🐸" }))
+      .token;
+  const a = await user("alice"),
+    b = await user("bob"),
+    c = await user("chloe");
+  await call("invite", a, { name: "bob" });
+  await call("accept", b, { name: "alice" });
+  const gift = { name: "bob", delta: -50, reason: "Retard" };
+  await call("change", a, gift);
+  const ref = (await call("state", b)).events[0].id;
+  const req = { name: "alice", ref };
+  await call("react", c, { ...req, emoji: "😂" }, 403);
+  await call("react", b, { ...req, emoji: "😂" });
+  await call("appeal", b, req);
+  assert.equal((await call("state", a)).sent[0].emoji, "😂");
+  await call("decide", b, { ...req, refund: true }, 403);
+  const decision = { name: "bob", ref, refund: true };
+  await call("decide", a, decision);
+  await call("decide", a, decision, 403);
+  assert.equal((await call("state", b)).me.score, 100);
+  await call("change", a, gift);
+  const second = (await call("state", b)).events[0].id;
+  await call("appeal", b, { ...req, ref: second });
+  await call("decide", a, { ...decision, ref: second, refund: false });
+  await call("appeal", b, { ...req, ref: second }, 400);
+  const state = await call("challenge", a, {
+    name: "bob",
+    reason: "Chanter",
+    delta: 20,
+  });
+  const q = { ref: state.quests[0].id, name: "alice" };
+  await call("quest", b, { ...q, status: "accepted" });
+  await call("quest", b, { ...q, status: "review" });
+  await call("quest", b, { ...q, status: "won" }, 403);
+  const award = { ...q, name: "bob", status: "won" };
+  await call("quest", a, award);
+  await call("quest", a, award, 403);
+  const final = await call("state", b);
+  assert.equal(final.me.score, 70);
+  assert.equal(final.weekly.find((w) => w.name === "bob").points, -30);
+  assert.equal(Object.values(final.months)[0].count, 4);
+  for (let i = 0; i < 4; i++) await call("change", a, { ...gift, delta: -100 });
+  for (let i = 0; i < 13; i++) await call("change", a, { ...gift, delta: 100 });
+  await call("change", a, { ...gift, delta: 30 });
+  assert.equal((await call("state", b)).badges.length, 3);
 });

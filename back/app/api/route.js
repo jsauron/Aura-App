@@ -16,6 +16,8 @@ function open() {
  CREATE TABLE IF NOT EXISTS links(sender INTEGER, recipient INTEGER, accepted INTEGER DEFAULT 0);
  CREATE UNIQUE INDEX IF NOT EXISTS pair ON links(min(sender,recipient),max(sender,recipient));
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, actor INTEGER, target INTEGER, delta INTEGER, reason TEXT, at INTEGER);
+ CREATE TABLE IF NOT EXISTS feedback(eid INTEGER PRIMARY KEY,emoji TEXT,decision TEXT);
+ CREATE TABLE IF NOT EXISTS quests(id INTEGER PRIMARY KEY,owner INTEGER,player INTEGER,title TEXT,points INTEGER,status TEXT);
  CREATE INDEX IF NOT EXISTS history ON events(target,id);
  `);
 }
@@ -58,10 +60,188 @@ function state(id) {
     id,
   );
   const events = all(
-    "SELECT e.id,name,delta,reason,at FROM events e JOIN users ON actor=users.id WHERE target=? ORDER BY e.id DESC LIMIT 100",
+    `SELECT e.id,name,delta,reason,at,emoji,decision FROM events e JOIN users ON actor=users.id LEFT JOIN feedback ON eid=e.id WHERE target=? ORDER BY e.id DESC LIMIT 100`,
     id,
   );
-  return { me, friends, events };
+  const sent = all(
+    `SELECT e.id,name,delta,reason,emoji,decision FROM feedback JOIN events e ON eid=e.id JOIN users ON target=users.id WHERE actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
+    id,
+  );
+  const quests = all(
+    `SELECT q.*,u.name FROM quests q JOIN users u ON u.id=CASE WHEN owner=? THEN player ELSE owner END WHERE owner=? OR player=? ORDER BY status IN ('open','accepted','review') DESC,q.id DESC LIMIT 100`,
+    id,
+    id,
+    id,
+  );
+  const now = new Date(),
+    monday = new Date(now);
+  monday.setUTCHours(0, 0, 0, 0);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const weekly = [me, ...friends.filter((f) => f.accepted)]
+    .map(({ name, id }) => ({
+      name,
+      points: one(
+        "SELECT coalesce(sum(delta),0) points FROM events WHERE target=? AND at>=?",
+        id,
+        +monday,
+      ).points,
+    }))
+    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
+  const months = {},
+    badges = new Set();
+  let score = 100,
+    low = 100;
+  for (const { at, delta } of all(
+    "SELECT at,delta FROM events WHERE target=? ORDER BY id",
+    id,
+  )) {
+    score += delta;
+    low = Math.min(low, score);
+    if (score === 1000) badges.add("🌟 Aura légendaire");
+    if (score <= -250) badges.add("🪨 Boulet du groupe");
+    if (low < 0 && score >= 100) badges.add("🚀 Comeback de l’année");
+    const m = (months[new Date(at).toISOString().slice(0, 7)] ??= {
+      gain: 0,
+      loss: 0,
+      count: 0,
+      peak: score - delta,
+    });
+    m.count++;
+    m.peak = Math.max(m.peak, score);
+    m[delta > 0 ? "gain" : "loss"] += delta;
+  }
+  months[now.toISOString().slice(0, 7)] ??= {
+    gain: 0,
+    loss: 0,
+    count: 0,
+    peak: score,
+  };
+  return {
+    me,
+    friends,
+    events,
+    sent,
+    quests,
+    weekly,
+    months,
+    badges: [...badges],
+  };
+}
+function social(b, id, target, actor) {
+  const { action, ref, delta, emoji } = b;
+  check(
+    one(
+      "SELECT 1 FROM links WHERE accepted=1 AND ((sender=? AND recipient=?) OR (recipient=? AND sender=?))",
+      id,
+      target,
+      id,
+      target,
+    ),
+    "Amitié requise",
+    403,
+  );
+  const award = (points, reason) => {
+    check(
+      run(
+        "UPDATE users SET score=score+? WHERE id=? AND score+?<=1000",
+        points,
+        target,
+        points,
+      ).changes,
+      "La récompense dépasserait 1 000 points.",
+    );
+    run(
+      "INSERT INTO events(actor,target,delta,reason,at) VALUES(?,?,?,?,?)",
+      id,
+      target,
+      points,
+      reason,
+      Date.now(),
+    );
+  };
+  if (action === "challenge") {
+    const title = typeof b.reason === "string" && b.reason.trim();
+    check(
+      title && title.length <= 140 && [5, 20, 50].includes(delta),
+      "Indique un défi et sa récompense",
+    );
+    run(
+      "INSERT INTO quests(owner,player,title,points,status) VALUES(?,?,?,?,'open')",
+      id,
+      target,
+      title,
+      delta,
+    );
+    return ["🏆 Défi de @" + actor + " · +" + delta, title];
+  }
+  check(Number.isSafeInteger(ref), "Référence invalide");
+  if (action === "quest") {
+    const q = one("SELECT * FROM quests WHERE id=?", ref);
+    const player = q?.player === id && q.owner === target,
+      owner = q?.owner === id && q.player === target;
+    const allowed = player
+      ? q.status === "open"
+        ? ["accepted", "declined"]
+        : q.status === "accepted"
+          ? ["review", "declined"]
+          : []
+      : owner && q.status === "review"
+        ? ["won", "failed"]
+        : [];
+    check(allowed.includes(b.status), "Étape indisponible", 403);
+    if (b.status === "won") award(q.points, "🏆 " + q.title);
+    run("UPDATE quests SET status=? WHERE id=?", b.status, ref);
+    return [
+      {
+        won: "🏆 Défi réussi · +" + q.points,
+        failed: "Défi non validé",
+        review: "Défi à valider",
+        accepted: "Défi accepté",
+        declined: "Défi refusé",
+      }[b.status],
+      q.title,
+    ];
+  }
+  const e = one(
+    "SELECT * FROM events LEFT JOIN feedback ON id=eid WHERE id=?",
+    ref,
+  );
+  if (action === "decide") {
+    check(
+      e?.actor === id &&
+        e.target === target &&
+        e.decision === "pending" &&
+        typeof b.refund === "boolean",
+      "Décision indisponible",
+      403,
+    );
+    if (b.refund) award(-e.delta, "↩ " + e.reason);
+    run(
+      "UPDATE feedback SET decision=? WHERE eid=?",
+      b.refund ? "returned" : "kept",
+      ref,
+    );
+    return [b.refund ? "Points rendus ↩" : "Retrait maintenu", e.reason];
+  }
+  check(e?.target === id && e.actor === target, "Action interdite", 403);
+  if (action === "react") {
+    check(["😂", "❤️", "😭", "🔥"].includes(emoji), "Réaction invalide");
+    run(
+      "INSERT INTO feedback(eid,emoji) VALUES(?,?) ON CONFLICT(eid) DO UPDATE SET emoji=excluded.emoji",
+      ref,
+      emoji,
+    );
+    return [emoji + " @" + actor + " a réagi", e.reason];
+  }
+  check(
+    action === "appeal" && e.delta < 0 && !e.decision,
+    "Contestation indisponible",
+  );
+  run(
+    "INSERT INTO feedback(eid,decision) VALUES(?,'pending') ON CONFLICT(eid) DO UPDATE SET decision='pending'",
+    ref,
+  );
+  return ["@" + actor + " conteste le retrait", e.reason];
 }
 async function notify(id, title, body) {
   const tokens = all(
@@ -164,7 +344,20 @@ export async function POST(req) {
       const target = one("SELECT id FROM users WHERE name=?", name)?.id;
       check(target && target !== id, "Ami introuvable");
       const actor = one("SELECT name FROM users WHERE id=?", id).name;
-      if (action === "invite") {
+      if (
+        ["appeal", "react", "decide", "challenge", "quest"].includes(action)
+      ) {
+        db.exec("BEGIN IMMEDIATE");
+        let message;
+        try {
+          message = social(b, id, target, actor);
+          db.exec("COMMIT");
+        } catch (e) {
+          db.exec("ROLLBACK");
+          throw e;
+        }
+        await notify(target, ...message);
+      } else if (action === "invite") {
         check(
           run(
             "INSERT OR IGNORE INTO links(sender,recipient) VALUES(?,?)",
@@ -247,10 +440,10 @@ export async function POST(req) {
         }
         await notify(
           target,
-          (delta > 0 ? "✨ " : "Oh non, ") +
+          (delta > 0 ? "🔥 " : "💀 ") +
             actor[0].toUpperCase() +
             actor.slice(1) +
-            (delta > 0 ? " vous a offert " : " vous a retiré ") +
+            (delta > 0 ? " vous a offert " : " vient de vous retirer ") +
             Math.abs(delta) +
             (Math.abs(delta) === 1 ? " point" : " points") +
             " d’aura",

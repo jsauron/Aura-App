@@ -1,3 +1,14 @@
+import {
+  Halo,
+  Graph,
+  Podium,
+  Effects,
+  Scan,
+  Code,
+  Recap,
+  native,
+  type Extra,
+} from "./Extras";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -45,7 +56,7 @@ type Person = {
   sender?: number;
   accepted?: number;
 };
-type State = {
+type State = Extra & {
   me: Person;
   friends: Person[];
   events: {
@@ -54,6 +65,8 @@ type State = {
     reason: string;
     at: number;
     delta: number;
+    emoji: string;
+    decision: string;
   }[];
 };
 const faces = ["🦊", "🐼", "🐯", "🐸", "🐱", "🐨"];
@@ -91,14 +104,14 @@ function Avatar({ face, size = 48 }: { face: string; size?: number }) {
   );
 }
 function Gauge({ score, big = false }: { score: number; big?: boolean }) {
-  const value = useRef(new Animated.Value(-1000)).current;
+  const [value] = useState(() => new Animated.Value(-1000));
   useEffect(() => {
     Animated.timing(value, {
       toValue: score,
       duration: 760,
       useNativeDriver: false,
     }).start();
-  }, [score]);
+  }, [score, value]);
   const h = big ? 184 : 58;
   return (
     <View
@@ -159,13 +172,19 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
-function Home() {
-  const system = useColorScheme();
-  const [mode, setMode] = useState<string | null>(null),
-    dark = (mode || system) === "dark";
-  const ink = dark ? "#faf8ff" : "#211942",
-    muted = dark ? "#c5bfde" : "#5f567d",
-    accent = dark ? "#bfb2ff" : "#5938cf";
+const labels: Record<string, string> = {
+  pending: "En attente",
+  returned: "Points rendus",
+  kept: "Retrait maintenu",
+  open: "Proposé",
+  accepted: "En cours",
+  review: "À valider",
+  won: "Réussi",
+  failed: "Non validé",
+  declined: "Refusé",
+};
+function useSession() {
+  const [mode, setMode] = useState<string | null>(null);
   const [data, set] = useState<State>(),
     [page, go] = useState(0),
     [login, toggle] = useState(false),
@@ -180,7 +199,11 @@ function Home() {
     [offline, O] = useState(false);
   const token = useRef(""),
     lock = useRef(false);
-  async function call(action: string, params: object = {}, silent = false) {
+  const call = React.useCallback(async function call(
+    action: string,
+    params: object = {},
+    silent = false,
+  ) {
     if (lock.current) {
       if (!silent)
         Alert.alert("Synchronisation en cours", "Réessaie dans un instant.");
@@ -237,7 +260,7 @@ function Home() {
       lock.current = false;
       L(false);
     }
-  }
+  }, []);
   useEffect(() => {
     Secure.getItemAsync("mode").then(setMode);
     Secure.getItemAsync("session").then((t) => {
@@ -258,7 +281,66 @@ function Home() {
       app.remove();
       sub.remove();
     };
-  }, []);
+  }, [call]);
+  return {
+    data,
+    page,
+    go,
+    login,
+    toggle,
+    name,
+    N,
+    password,
+    P,
+    face,
+    F,
+    friend,
+    B,
+    selected,
+    S,
+    delta,
+    D,
+    reason,
+    R,
+    busy,
+    offline,
+    call,
+    mode,
+    setMode,
+  };
+}
+function Home() {
+  const system = useColorScheme();
+  const {
+    data,
+    page,
+    go,
+    login,
+    toggle,
+    name,
+    N,
+    password,
+    P,
+    face,
+    F,
+    friend,
+    B,
+    selected,
+    S,
+    delta,
+    D,
+    reason,
+    R,
+    busy,
+    offline,
+    call,
+    mode,
+    setMode,
+  } = useSession();
+  const dark = (mode || system) === "dark";
+  const ink = dark ? "#faf8ff" : "#211942",
+    muted = dark ? "#c5bfde" : "#5f567d",
+    accent = dark ? "#bfb2ff" : "#5938cf";
   async function push() {
     try {
       const projectId =
@@ -321,7 +403,7 @@ function Home() {
       disabled={busy}
       onPress={onPress}
       style={({ pressed }) => ({
-        paddingHorizontal: 13,
+        paddingHorizontal: 9,
         minHeight: 44,
         borderRadius: 24,
         justifyContent: "center",
@@ -378,6 +460,30 @@ function Home() {
       </View>
     </BlurView>
   );
+  const icon = async (score: number) => {
+    if (!native) return Alert.alert("Une build iOS est nécessaire.");
+    try {
+      await (
+        await import("expo-alternate-app-icons")
+      ).setAlternateAppIcon(
+        score <= -750
+          ? "Night"
+          : score < 0
+            ? "Ruby"
+            : score === 0
+              ? "Mist"
+              : score < 250
+                ? null
+                : score < 500
+                  ? "Nova"
+                  : score < 750
+                    ? "Mint"
+                    : "Sun",
+      );
+    } catch {
+      Alert.alert("Icône indisponible sur cet appareil.");
+    }
+  };
   const me = data?.me,
     friends = data?.friends.filter((f) => f.accepted) || [],
     target = friends.find((f) => f.id === selected);
@@ -484,7 +590,9 @@ function Home() {
                   <View style={row}>
                     <View style={{ flex: 1, gap: 10 }}>
                       <View style={row}>
-                        <Avatar face={me.face} />
+                        <Halo score={me.score}>
+                          <Avatar face={me.face} />
+                        </Halo>
                         {txt("@" + me.name, 15, muted)}
                       </View>
                       {txt(signed(me.score), 51, ink, true)}
@@ -518,6 +626,7 @@ function Home() {
                   },
                   true,
                 )}
+                <Scan onName={B} />
                 {data.friends
                   .filter((f) => !f.accepted)
                   .map((f) =>
@@ -560,7 +669,9 @@ function Home() {
                         }}
                       >
                         {txt("#" + (i + 1), 14, muted)}
-                        <Avatar face={f.face} size={40} />
+                        <Halo score={f.score}>
+                          <Avatar face={f.face} size={40} />
+                        </Halo>
                         <View style={{ flex: 1 }}>
                           {txt(f === me ? "Moi" : "@" + f.name, 16, ink, true)}
                           {txt(
@@ -579,7 +690,7 @@ function Home() {
                               btn(signed(n), () => D(n), delta === n),
                             )}
                           </View>
-                          {field("Pourquoi ? (obligatoire)", reason, R)}
+                          {field("Motif ou défi à relever", reason, R)}
                           {btn(
                             "Envoyer " + signed(delta) + " points",
                             async () => {
@@ -596,6 +707,20 @@ function Home() {
                             },
                             true,
                           )}
+                          {delta > 0 &&
+                            btn("Proposer ce défi · +" + delta, async () => {
+                              if (
+                                await call("challenge", {
+                                  name: f.name,
+                                  reason,
+                                  delta,
+                                })
+                              ) {
+                                R("");
+                                S(0);
+                                go(1);
+                              }
+                            })}
                           {btn("Retirer du cercle", () =>
                             Alert.alert(
                               "Retirer @" + f.name + " ?",
@@ -623,6 +748,87 @@ function Home() {
             ) : page === 1 ? (
               <>
                 {txt("Activité", 30, ink, true)}
+
+                {data.quests.map((q) => {
+                  const player = q.player === me.id;
+                  const step = (title: string, status: string) =>
+                    btn(title, () =>
+                      call("quest", { ref: q.id, status, name: q.name }),
+                    );
+                  return glass(
+                    <>
+                      {txt(
+                        "🏆 +" + q.points + " · " + labels[q.status],
+                        18,
+                        accent,
+                        true,
+                      )}
+                      {txt(
+                        (player ? "De @" : "Pour @") + q.name + " · " + q.title,
+                      )}
+                      {player && q.status === "open" && (
+                        <>
+                          {step("Accepter", "accepted")}
+                          {step("Refuser", "declined")}
+                        </>
+                      )}
+                      {player &&
+                        q.status === "accepted" &&
+                        step("Défi relevé", "review")}
+                      {!player && q.status === "review" && (
+                        <>
+                          {step("Valider et récompenser", "won")}
+                          {step("Ne pas valider", "failed")}
+                        </>
+                      )}
+                    </>,
+                    -q.id,
+                  );
+                })}
+                {data.sent.map((e) =>
+                  glass(
+                    <>
+                      {txt(
+                        "@" +
+                          e.name +
+                          " · " +
+                          signed(e.delta) +
+                          " " +
+                          (e.emoji || ""),
+                        17,
+                        accent,
+                        true,
+                      )}
+                      {txt(e.reason)}
+                      {e.decision === "pending" ? (
+                        <>
+                          {txt("Retrait contesté")}
+                          {btn(
+                            "Rendre les points",
+                            () =>
+                              call("decide", {
+                                ref: e.id,
+                                name: e.name,
+                                refund: true,
+                              }),
+                            true,
+                          )}
+                          {btn("Maintenir", () =>
+                            call("decide", {
+                              ref: e.id,
+                              name: e.name,
+                              refund: false,
+                            }),
+                          )}
+                        </>
+                      ) : (
+                        e.decision && txt(labels[e.decision])
+                      )}
+                    </>,
+                    e.id,
+                  ),
+                )}
+                {txt("Mon historique", 22, ink, true)}
                 {!data.events.length &&
                   txt(
                     "Les points reçus et leurs justifications apparaîtront ici.",
@@ -642,18 +848,109 @@ function Home() {
                         {txt("@" + e.name)}
                       </View>
                       {txt(e.reason)}
+                      <View style={{ ...row, flexWrap: "wrap" }}>
+                        {["😂", "❤️", "😭", "🔥"].map((emoji) =>
+                          btn(
+                            emoji,
+                            () =>
+                              call("react", { name: e.name, ref: e.id, emoji }),
+                            emoji === e.emoji,
+                          ),
+                        )}
+                      </View>
+                      {e.decision
+                        ? txt(labels[e.decision], 14, accent)
+                        : e.delta < 0 &&
+                          btn("Contester", () =>
+                            call("appeal", { name: e.name, ref: e.id }),
+                          )}
                       {txt(new Date(e.at).toLocaleString("fr-FR"), 13, muted)}
                     </>,
                     e.id,
                   ),
                 )}
               </>
+            ) : page === 2 ? (
+              <>
+                {txt("Ma saison", 30, ink, true)}
+                {glass(
+                  <>
+                    {txt("Podium de la semaine", 20, ink, true)}
+                    {txt("Points nets depuis lundi · UTC", 13, muted)}
+                    <Podium list={data.weekly} ink={ink} />
+                    {data.weekly.slice(3).map((w, i) => (
+                      <View key={w.name}>
+                        {txt(
+                          "#" +
+                            (i + 4) +
+                            "  @" +
+                            w.name +
+                            "   " +
+                            signed(w.points),
+                        )}
+                      </View>
+                    ))}
+                  </>,
+                )}
+                {glass(
+                  <>
+                    {txt("Évolution", 20, ink, true)}
+                    {txt(
+                      "Mes " + data.events.length + " dernières variations",
+                      13,
+                      muted,
+                    )}
+                    <Graph score={me.score} events={data.events} />
+                  </>,
+                )}
+                {glass(
+                  <>
+                    {txt(
+                      "Badges · " + data.badges.length + "/3",
+                      20,
+                      ink,
+                      true,
+                    )}
+                    {[
+                      "🌟 Aura légendaire",
+                      "🪨 Boulet du groupe",
+                      "🚀 Comeback de l’année",
+                    ].map((b, i) => (
+                      <View key={b}>
+                        {txt(
+                          (data.badges.includes(b) ? "✓ " : "🔒 ") + b,
+                          16,
+                          ink,
+                          true,
+                        )}
+                        {txt(
+                          [
+                            "Atteindre 1 000",
+                            "Descendre à −250",
+                            "Revenir à 100 après un score négatif",
+                          ][i],
+                          13,
+                          muted,
+                        )}
+                      </View>
+                    ))}
+                  </>,
+                )}
+                <Recap name={me.name} months={data.months} />
+              </>
             ) : (
               glass(
                 <>
-                  <Avatar face={me.face} size={78} />
+                  <Halo score={me.score}>
+                    <Avatar face={me.face} size={78} />
+                  </Halo>
                   {txt("@" + me.name, 24, ink, true)}
                   {avatar}
+                  {btn("Appliquer l’icône · " + level(me.score), () =>
+                    icon(me.score),
+                  )}
+                  {txt("Mon QR ami", 18, ink, true)}
+                  <Code name={me.name} />
                   {btn("Activer les notifications", push, true)}
                   {btn("Se déconnecter", () => call("logout"))}
                 </>,
@@ -668,12 +965,13 @@ function Home() {
                 paddingVertical: 8,
               }}
             >
-              {["Cercle", "Activité", "Profil"].map((s, i) =>
+              {["Cercle", "Activité", "Bilan", "Profil"].map((s, i) =>
                 btn(s, () => go(i), page === i),
               )}
             </View>
           )}
         </KeyboardAvoidingView>
+        <Effects score={me?.score} title={level(me?.score ?? 0)} />
       </SafeAreaView>
     </LinearGradient>
   );

@@ -5,7 +5,10 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "ios": { "bundleIdentifier": "com.jsauron.aura", "supportsTablet": false },
+    "ios": {
+      "bundleIdentifier": "com.jsauron.aura",
+      "supportsTablet": false
+    },
     "plugins": [
       "expo-notifications",
       "expo-secure-store",
@@ -16,7 +19,61 @@
           "cameraPermission": false,
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scanner le QR code d’un ami.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "widgets": [
+            {
+              "name": "AuraScore",
+              "displayName": "Mon aura",
+              "description": "Ton dernier score synchronisé.",
+              "ios": {
+                "supportedFamilies": ["systemSmall"],
+                "initialLayout": "./ScoreWidget.tsx"
+              }
+            }
+          ]
+        }
+      ],
+      "expo-sharing",
+      [
+        "expo-alternate-app-icons",
+        [
+          {
+            "name": "Nova",
+            "ios": "./assets/Nova.png"
+          },
+          {
+            "name": "Sun",
+            "ios": "./assets/Sun.png"
+          },
+          {
+            "name": "Ruby",
+            "ios": "./assets/Ruby.png"
+          },
+          {
+            "name": "Night",
+            "ios": "./assets/Night.png"
+          },
+          {
+            "name": "Mint",
+            "ios": "./assets/Mint.png"
+          },
+          {
+            "name": "Mist",
+            "ios": "./assets/Mist.png"
+          }
+        ]
       ]
-    ]
+    ],
+    "icon": "./assets/Ice.png"
   }
 }

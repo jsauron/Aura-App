@@ -38,3 +38,13 @@ Départ à 100. Le trait central indique zéro. Les jauges évoluent entre −1 
 
 - back — npm test (SQLite en mémoire, transport Expo simulé), npm run build
 - front — npx tsc --noEmit et npx expo export --platform ios
+
+## Saison et défis
+
+Mettre à jour le serveur avant le client. Le serveur ajoute les tables au démarrage sans effacer les anciens scores. Relancer npm ci dans front et créer une nouvelle build iOS avec les capacités App Groups et le widget AuraScore. L’export Metro seul ne teste pas le code natif.
+
+- Cercle — toucher un ami, choisir +5, +20 ou +50, décrire le défi et utiliser « Proposer ce défi ». Dans Activité, le destinataire accepte puis signale la réussite. Le créateur valide ou refuse. Seule la validation crédite la récompense, sans débiter le créateur. Les crédits et remboursements dépassant 1 000 sont bloqués.
+- Activité — réagir à une justification ou contester un retrait une fois. Son auteur décide seul de rendre les points ou de maintenir le retrait. Ces interactions nécessitent une amitié active.
+- Bilan — classement net du lundi à 00 h UTC, historique des 100 dernières variations, trois badges permanents, bilan du mois en cours et des mois actifs. Le partage génère une image 1080 × 1920 sans les motifs privés. Les destinations dépendent des apps installées.
+- Profil — montrer son QR à un ami, qui le scanne dans Cercle puis confirme l’invitation. Appliquer manuellement la variante d’icône du score actuel.
+- Widget — le dernier score lu par l’app est transmis à WidgetKit. Aucun rafraîchissement serveur autonome en arrière-plan. Tester sur deux iPhone les changements de score, vibrations, confettis, notifications, widget, déconnexion, QR, icônes et partage.
