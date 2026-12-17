@@ -27,6 +27,7 @@ test("Cercle, limites, historique et notification", async (t) => {
   await call("invite", a, change);
   await call("change", a, change, 403);
   await call("accept", b, { name: "jeanne" });
+  await call("change", b, { name: "jeanne", reason: "Merci", delta: 5 });
   await call("change", a, { ...change, reason: " " }, 400);
   const mock = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ data: [{ status: "ok" }] }),

@@ -444,7 +444,7 @@ export async function POST(req) {
         await withTx(async () => {
           check(
             await one(
-              "SELECT 1 FROM links WHERE accepted=1 AND ((sender=? AND recipient=?) OR (sender=? AND recipient=?))",
+              "SELECT 1 FROM links WHERE accepted=1 AND ((sender=? AND recipient=?) OR (recipient=? AND sender=?))",
               id,
               target,
               id,
