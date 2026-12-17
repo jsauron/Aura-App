@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { POST } from "./app/api/route.js";
-process.env.AURA_DB = ":memory:";
+// libSQL opens a new connection after each transaction, so ":memory:" would lose data: use a throwaway file.
+delete process.env.TURSO_DATABASE_URL;
+process.env.AURA_DB = join(mkdtempSync(join(tmpdir(), "aura-")), "test.sqlite");
 async function call(action, authorization = "", params = {}, status = 200) {
   const req = new Request("http://localhost/api", {
     method: "POST",

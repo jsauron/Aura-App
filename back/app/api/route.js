@@ -1,29 +1,63 @@
-import { DatabaseSync } from "node:sqlite";
+import { createClient } from "@libsql/client";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
 import sharp from "sharp";
 
 export const runtime = "nodejs";
-let db;
+const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE, salt TEXT, hash BLOB, face TEXT, score INTEGER DEFAULT 100)",
+  "CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid INTEGER, expires INTEGER, push TEXT UNIQUE)",
+  "CREATE TABLE IF NOT EXISTS links(sender INTEGER, recipient INTEGER, accepted INTEGER DEFAULT 0)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS pair ON links(min(sender,recipient),max(sender,recipient))",
+  "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, actor INTEGER, target INTEGER, delta INTEGER, reason TEXT, at INTEGER)",
+  "CREATE TABLE IF NOT EXISTS feedback(eid INTEGER PRIMARY KEY,emoji TEXT,decision TEXT)",
+  "CREATE TABLE IF NOT EXISTS quests(id INTEGER PRIMARY KEY,owner INTEGER,player INTEGER,title TEXT,points INTEGER,status TEXT)",
+  "CREATE INDEX IF NOT EXISTS history ON events(target,id)",
+];
+// Turso in production (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN), local SQLite file otherwise.
+let db, ready;
 function open() {
-  if (db) return;
-  db = new DatabaseSync(process.env.AURA_DB || "aura.sqlite");
-  db.exec(`
- PRAGMA busy_timeout=5000;
- PRAGMA journal_mode=WAL;
- CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE, salt TEXT, hash BLOB, face TEXT, score INTEGER DEFAULT 100);
- CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid INTEGER, expires INTEGER, push TEXT UNIQUE);
- CREATE TABLE IF NOT EXISTS links(sender INTEGER, recipient INTEGER, accepted INTEGER DEFAULT 0);
- CREATE UNIQUE INDEX IF NOT EXISTS pair ON links(min(sender,recipient),max(sender,recipient));
- CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, actor INTEGER, target INTEGER, delta INTEGER, reason TEXT, at INTEGER);
- CREATE TABLE IF NOT EXISTS feedback(eid INTEGER PRIMARY KEY,emoji TEXT,decision TEXT);
- CREATE TABLE IF NOT EXISTS quests(id INTEGER PRIMARY KEY,owner INTEGER,player INTEGER,title TEXT,points INTEGER,status TEXT);
- CREATE INDEX IF NOT EXISTS history ON events(target,id);
- `);
+  if (!ready) {
+    db = createClient({
+      url:
+        process.env.TURSO_DATABASE_URL ||
+        "file:" + (process.env.AURA_DB || "aura.sqlite"),
+      authToken: process.env.TURSO_AUTH_TOKEN,
+    });
+    ready = db.batch(SCHEMA, "write").catch((e) => {
+      ready = null;
+      throw e;
+    });
+  }
+  return ready;
 }
-const run = (q, ...args) => db.prepare(q).run(...args);
-const one = (q, ...args) => db.prepare(q).get(...args);
-const all = (q, ...args) => db.prepare(q).all(...args);
+// Inside withTx() queries use that request's transaction, elsewhere the shared client.
+const tx = new AsyncLocalStorage();
+const exec = (sql, args) => (tx.getStore() || db).execute({ sql, args });
+const run = async (q, ...args) => {
+  const r = await exec(q, args);
+  return {
+    changes: r.rowsAffected,
+    lastInsertRowid: Number(r.lastInsertRowid),
+  };
+};
+const all = async (q, ...args) =>
+  (await exec(q, args)).rows.map((r) => ({ ...r }));
+const one = async (q, ...args) => (await all(q, ...args))[0];
+async function withTx(fn) {
+  const t = await db.transaction("write");
+  try {
+    const result = await tx.run(t, fn);
+    await t.commit();
+    return result;
+  } catch (e) {
+    await t.rollback().catch(() => {});
+    throw e;
+  } finally {
+    t.close();
+  }
+}
 const random = () => randomBytes(32).toString("hex");
 const digest = (t) => createHash("sha256").update(t).digest("hex");
 const json = (data, status = 200) => Response.json(data, { status });
@@ -51,23 +85,23 @@ async function face(value) {
     throw json({ error: "Photo illisible" }, 400);
   }
 }
-function state(id) {
-  const me = one("SELECT id,name,face,score FROM users WHERE id=?", id);
-  const friends = all(
+async function state(id) {
+  const me = await one("SELECT id,name,face,score FROM users WHERE id=?", id);
+  const friends = await all(
     `SELECT u.id,name,face,score,accepted,sender FROM links JOIN users u ON u.id=CASE WHEN sender=? THEN recipient ELSE sender END WHERE sender=? OR recipient=? ORDER BY score DESC`,
     id,
     id,
     id,
   );
-  const events = all(
+  const events = await all(
     `SELECT e.id,name,delta,reason,at,emoji,decision FROM events e JOIN users ON actor=users.id LEFT JOIN feedback ON eid=e.id WHERE target=? ORDER BY e.id DESC LIMIT 100`,
     id,
   );
-  const sent = all(
+  const sent = await all(
     `SELECT e.id,name,delta,reason,emoji,decision FROM feedback JOIN events e ON eid=e.id JOIN users ON target=users.id WHERE actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
     id,
   );
-  const quests = all(
+  const quests = await all(
     `SELECT q.*,u.name FROM quests q JOIN users u ON u.id=CASE WHEN owner=? THEN player ELSE owner END WHERE owner=? OR player=? ORDER BY status IN ('open','accepted','review') DESC,q.id DESC LIMIT 100`,
     id,
     id,
@@ -77,21 +111,25 @@ function state(id) {
     monday = new Date(now);
   monday.setUTCHours(0, 0, 0, 0);
   monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
-  const weekly = [me, ...friends.filter((f) => f.accepted)]
-    .map(({ name, id }) => ({
-      name,
-      points: one(
-        "SELECT coalesce(sum(delta),0) points FROM events WHERE target=? AND at>=?",
-        id,
-        +monday,
-      ).points,
-    }))
-    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
+  const weekly = (
+    await Promise.all(
+      [me, ...friends.filter((f) => f.accepted)].map(async ({ name, id }) => ({
+        name,
+        points: (
+          await one(
+            "SELECT coalesce(sum(delta),0) points FROM events WHERE target=? AND at>=?",
+            id,
+            +monday,
+          )
+        ).points,
+      })),
+    )
+  ).sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
   const months = {},
     badges = new Set();
   let score = 100,
     low = 100;
-  for (const { at, delta } of all(
+  for (const { at, delta } of await all(
     "SELECT at,delta FROM events WHERE target=? ORDER BY id",
     id,
   )) {
@@ -127,10 +165,10 @@ function state(id) {
     badges: [...badges],
   };
 }
-function social(b, id, target, actor) {
+async function social(b, id, target, actor) {
   const { action, ref, delta, emoji } = b;
   check(
-    one(
+    await one(
       "SELECT 1 FROM links WHERE accepted=1 AND ((sender=? AND recipient=?) OR (recipient=? AND sender=?))",
       id,
       target,
@@ -140,17 +178,19 @@ function social(b, id, target, actor) {
     "Amitié requise",
     403,
   );
-  const award = (points, reason) => {
+  const award = async (points, reason) => {
     check(
-      run(
-        "UPDATE users SET score=score+? WHERE id=? AND score+?<=1000",
-        points,
-        target,
-        points,
+      (
+        await run(
+          "UPDATE users SET score=score+? WHERE id=? AND score+?<=1000",
+          points,
+          target,
+          points,
+        )
       ).changes,
       "La récompense dépasserait 1 000 points.",
     );
-    run(
+    await run(
       "INSERT INTO events(actor,target,delta,reason,at) VALUES(?,?,?,?,?)",
       id,
       target,
@@ -165,7 +205,7 @@ function social(b, id, target, actor) {
       title && title.length <= 140 && [5, 20, 50].includes(delta),
       "Indique un défi et sa récompense",
     );
-    run(
+    await run(
       "INSERT INTO quests(owner,player,title,points,status) VALUES(?,?,?,?,'open')",
       id,
       target,
@@ -176,7 +216,7 @@ function social(b, id, target, actor) {
   }
   check(Number.isSafeInteger(ref), "Référence invalide");
   if (action === "quest") {
-    const q = one("SELECT * FROM quests WHERE id=?", ref);
+    const q = await one("SELECT * FROM quests WHERE id=?", ref);
     const player = q?.player === id && q.owner === target,
       owner = q?.owner === id && q.player === target;
     const allowed = player
@@ -189,8 +229,8 @@ function social(b, id, target, actor) {
         ? ["won", "failed"]
         : [];
     check(allowed.includes(b.status), "Étape indisponible", 403);
-    if (b.status === "won") award(q.points, "🏆 " + q.title);
-    run("UPDATE quests SET status=? WHERE id=?", b.status, ref);
+    if (b.status === "won") await award(q.points, "🏆 " + q.title);
+    await run("UPDATE quests SET status=? WHERE id=?", b.status, ref);
     return [
       {
         won: "🏆 Défi réussi · +" + q.points,
@@ -202,7 +242,7 @@ function social(b, id, target, actor) {
       q.title,
     ];
   }
-  const e = one(
+  const e = await one(
     "SELECT * FROM events LEFT JOIN feedback ON id=eid WHERE id=?",
     ref,
   );
@@ -215,8 +255,8 @@ function social(b, id, target, actor) {
       "Décision indisponible",
       403,
     );
-    if (b.refund) award(-e.delta, "↩ " + e.reason);
-    run(
+    if (b.refund) await award(-e.delta, "↩ " + e.reason);
+    await run(
       "UPDATE feedback SET decision=? WHERE eid=?",
       b.refund ? "returned" : "kept",
       ref,
@@ -226,7 +266,7 @@ function social(b, id, target, actor) {
   check(e?.target === id && e.actor === target, "Action interdite", 403);
   if (action === "react") {
     check(["😂", "❤️", "😭", "🔥"].includes(emoji), "Réaction invalide");
-    run(
+    await run(
       "INSERT INTO feedback(eid,emoji) VALUES(?,?) ON CONFLICT(eid) DO UPDATE SET emoji=excluded.emoji",
       ref,
       emoji,
@@ -237,14 +277,14 @@ function social(b, id, target, actor) {
     action === "appeal" && e.delta < 0 && !e.decision,
     "Contestation indisponible",
   );
-  run(
+  await run(
     "INSERT INTO feedback(eid,decision) VALUES(?,'pending') ON CONFLICT(eid) DO UPDATE SET decision='pending'",
     ref,
   );
   return ["@" + actor + " conteste le retrait", e.reason];
 }
 async function notify(id, title, body) {
-  const tokens = all(
+  const tokens = await all(
     "SELECT push FROM sessions WHERE uid=? AND expires>? AND push IS NOT NULL",
     id,
     Date.now(),
@@ -268,7 +308,7 @@ async function notify(id, title, body) {
 }
 export async function POST(req) {
   try {
-    open();
+    await open();
     check(
       Number(req.headers.get("content-length")) < 750000,
       "Photo trop grande",
@@ -290,13 +330,13 @@ export async function POST(req) {
           password.length <= 128,
         "Mot de passe de 8 à 128 caractères",
       );
-      const user = one("SELECT * FROM users WHERE name=?", name);
+      const user = await one("SELECT * FROM users WHERE name=?", name);
       const salt = user?.salt || random();
       const hash = await promisify(scrypt)(password, salt, 64);
       let id = user?.id;
       if (action === "register") {
         const avatar = await face(b.face);
-        const row = run(
+        const row = await run(
           "INSERT OR IGNORE INTO users(name,salt,hash,face) VALUES(?,?,?,?)",
           name,
           salt,
@@ -307,62 +347,58 @@ export async function POST(req) {
         id = row.lastInsertRowid;
       } else
         check(
-          user && timingSafeEqual(hash, user.hash),
+          user && timingSafeEqual(hash, Buffer.from(user.hash)),
           "Identifiants incorrects",
         );
       const token = random();
-      run(
+      await run(
         "INSERT INTO sessions(token,uid,expires) VALUES(?,?,?)",
         digest(token),
         id,
         Date.now() + 30 * 86400000,
       );
-      return json({ ...state(id), token });
+      return json({ ...(await state(id)), token });
     }
     const token = digest(req.headers.get("authorization") || "");
-    const id = one(
-      "SELECT uid FROM sessions WHERE token=? AND expires>?",
-      token,
-      Date.now(),
+    const id = (
+      await one(
+        "SELECT uid FROM sessions WHERE token=? AND expires>?",
+        token,
+        Date.now(),
+      )
     )?.uid;
     check(id, "Reconnecte-toi", 401);
     if (action === "logout") {
-      run("DELETE FROM sessions WHERE token=?", token);
+      await run("DELETE FROM sessions WHERE token=?", token);
       return json({});
     }
     if (action === "avatar")
-      run("UPDATE users SET face=? WHERE id=?", await face(b.face), id);
+      await run("UPDATE users SET face=? WHERE id=?", await face(b.face), id);
     else if (action === "push") {
       check(
         typeof push === "string" &&
           /^Expo(nent)?PushToken\[[\w-]{5,200}\]$/.test(push),
         "Token invalide",
       );
-      run("UPDATE sessions SET push=NULL WHERE push=?", push);
-      run("UPDATE sessions SET push=? WHERE token=?", push, token);
+      await run("UPDATE sessions SET push=NULL WHERE push=?", push);
+      await run("UPDATE sessions SET push=? WHERE token=?", push, token);
     } else if (action !== "state") {
-      const target = one("SELECT id FROM users WHERE name=?", name)?.id;
+      const target = (await one("SELECT id FROM users WHERE name=?", name))?.id;
       check(target && target !== id, "Ami introuvable");
-      const actor = one("SELECT name FROM users WHERE id=?", id).name;
+      const actor = (await one("SELECT name FROM users WHERE id=?", id)).name;
       if (
         ["appeal", "react", "decide", "challenge", "quest"].includes(action)
       ) {
-        db.exec("BEGIN IMMEDIATE");
-        let message;
-        try {
-          message = social(b, id, target, actor);
-          db.exec("COMMIT");
-        } catch (e) {
-          db.exec("ROLLBACK");
-          throw e;
-        }
+        const message = await withTx(() => social(b, id, target, actor));
         await notify(target, ...message);
       } else if (action === "invite") {
         check(
-          run(
-            "INSERT OR IGNORE INTO links(sender,recipient) VALUES(?,?)",
-            id,
-            target,
+          (
+            await run(
+              "INSERT OR IGNORE INTO links(sender,recipient) VALUES(?,?)",
+              id,
+              target,
+            )
           ).changes,
           "Demande déjà enregistrée",
         );
@@ -373,10 +409,12 @@ export async function POST(req) {
         );
       } else if (action === "accept") {
         check(
-          run(
-            "UPDATE links SET accepted=1 WHERE sender=? AND recipient=? AND accepted=0",
-            target,
-            id,
+          (
+            await run(
+              "UPDATE links SET accepted=1 WHERE sender=? AND recipient=? AND accepted=0",
+              target,
+              id,
+            )
           ).changes,
           "Invitation introuvable",
         );
@@ -386,7 +424,7 @@ export async function POST(req) {
           "@" + actor + " a accepté ton invitation.",
         );
       } else if (action === "remove") {
-        run(
+        await run(
           "DELETE FROM links WHERE (sender=? AND recipient=?) OR (recipient=? AND sender=?)",
           id,
           target,
@@ -403,10 +441,9 @@ export async function POST(req) {
           Number.isInteger(delta) && delta !== 0 && Math.abs(delta) <= 100,
           "Choisis entre 1 et 100 points",
         );
-        db.exec("BEGIN IMMEDIATE");
-        try {
+        await withTx(async () => {
           check(
-            one(
+            await one(
               "SELECT 1 FROM links WHERE accepted=1 AND ((sender=? AND recipient=?) OR (sender=? AND recipient=?))",
               id,
               target,
@@ -417,15 +454,17 @@ export async function POST(req) {
             403,
           );
           check(
-            run(
-              "UPDATE users SET score=score+? WHERE id=? AND score+? BETWEEN -1000 AND 1000",
-              delta,
-              target,
-              delta,
+            (
+              await run(
+                "UPDATE users SET score=score+? WHERE id=? AND score+? BETWEEN -1000 AND 1000",
+                delta,
+                target,
+                delta,
+              )
             ).changes,
             "Limite de la jauge atteinte. Choisis un autre montant.",
           );
-          run(
+          await run(
             "INSERT INTO events(actor,target,delta,reason,at) VALUES(?,?,?,?,?)",
             id,
             target,
@@ -433,11 +472,7 @@ export async function POST(req) {
             reason,
             Date.now(),
           );
-          db.exec("COMMIT");
-        } catch (e) {
-          db.exec("ROLLBACK");
-          throw e;
-        }
+        });
         await notify(
           target,
           (delta > 0 ? "🔥 " : "💀 ") +
@@ -451,7 +486,7 @@ export async function POST(req) {
         );
       } else throw json({ error: "Action inconnue" }, 400);
     }
-    return json(state(id));
+    return json(await state(id));
   } catch (e) {
     if (e instanceof Response) return e;
     console.error(e.message);
