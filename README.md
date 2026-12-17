@@ -30,7 +30,7 @@ Départ à 100. Le trait central indique zéro. Les jauges évoluent entre −1 
 
 ## Avant distribution iOS
 
-- Héberger back en HTTPS avec Node et un disque persistant pour SQLite (AURA_DB, par défaut aura.sqlite). Prévoir une instance unique, sauvegardes et limitation des requêtes. Ajouter modération, suppression de compte et plafonds anti-abus avant ouverture publique.
+- back est déployé sur Vercel (projet aura-api, https://aura-api-eight-murex.vercel.app/api) avec une base Turso (libSQL) fournie par l’intégration Vercel, qui définit TURSO_DATABASE_URL et TURSO_AUTH_TOKEN. Sans ces variables, back utilise un fichier SQLite local (AURA_DB, par défaut aura.sqlite). Déployer avec `vercel deploy --prod` depuis back. Prévoir sauvegardes et limitation des requêtes. Ajouter modération, suppression de compte et plafonds anti-abus avant ouverture publique.
 - Vérifier le bundle ID proposé com.jsauron.aura, associer front à un projet EAS avec eas init, configurer EXPO_PUBLIC_API_URL pour la build puis lancer eas build --platform ios avec un compte Apple Developer et une clé APNs.
 - Sur chaque iPhone, activer les notifications dans Profil. Tester une invitation puis une variation avec l’app destinataire en arrière-plan. Le pseudo, le montant et la justification peuvent être visibles sur l’écran verrouillé. L’envoi Expo est immédiat sans nouvelle tentative ni vérification des reçus. Après reconnexion, réactiver les notifications.
 
