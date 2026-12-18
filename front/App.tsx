@@ -16,6 +16,8 @@ import {
   AppState,
   Image,
   KeyboardAvoidingView,
+  Modal,
+  FlatList,
   Pressable,
   ScrollView,
   Text,
@@ -45,9 +47,7 @@ Notifications.setNotificationHandler({
 });
 const api =
   process.env.EXPO_PUBLIC_API_URL ||
-  "http://" +
-    (Constants.expoConfig?.hostUri?.split(":")[0] || "localhost") +
-    ":3000/api";
+  "https://aura-api-eight-murex.vercel.app/api";
 type Person = {
   id: number;
   name: string;
@@ -55,6 +55,17 @@ type Person = {
   score: number;
   sender?: number;
   accepted?: number;
+};
+type FriendHistory = {
+  name: string;
+  score: number;
+  events: {
+    id: number;
+    at: number;
+    score: number;
+    delta: number;
+    reason: string | null;
+  }[];
 };
 type State = Extra & {
   me: Person;
@@ -65,10 +76,14 @@ type State = Extra & {
     reason: string;
     at: number;
     delta: number;
-    emoji: string;
+    emoji: string | null;
     decision: string;
+    extraDelta?: number | null;
+    adjustmentFor?: number | null;
+    appealReason?: string | null;
   }[];
 };
+const quickReactions = ["😂", "❤️", "😭", "🔥", "😡"];
 const faces = ["🦊", "🐼", "🐯", "🐸", "🐱", "🐨"];
 const signed = (n: number) => (n > 0 ? "+" + n : String(n));
 const level = (n: number) =>
@@ -175,6 +190,7 @@ export default function App() {
 const labels: Record<string, string> = {
   pending: "En attente",
   returned: "Points rendus",
+  increased: "Retrait augmenté",
   kept: "Retrait maintenu",
   open: "Proposé",
   accepted: "En cours",
@@ -185,6 +201,7 @@ const labels: Record<string, string> = {
 };
 function useSession() {
   const [mode, setMode] = useState<string | null>(null);
+  const [history, showHistory] = useState<FriendHistory>();
   const [data, set] = useState<State>(),
     [page, go] = useState(0),
     [login, toggle] = useState(false),
@@ -227,12 +244,31 @@ function useSession() {
       if (res.status === 401 || (action === "logout" && res.ok)) {
         token.current = "";
         await Secure.deleteItemAsync("session");
+        showHistory(undefined);
         set(undefined);
         go(0);
         S(0);
         R("");
         B("");
         F(faces[0]);
+        return true;
+      }
+      if (action === "friendHistory") {
+        if (
+          !res.ok ||
+          !result.history ||
+          result.history.name !== (params as { name: string }).name
+        ) {
+          Alert.alert(
+            "Historique indisponible",
+            res.status === 403
+              ? "Vous devez être amis pour consulter cet historique."
+              : "Cette version du serveur ne permet pas encore de consulter cet historique.",
+          );
+          return false;
+        }
+        showHistory(result.history);
+        O(false);
         return true;
       }
       if (!res.ok) {
@@ -244,6 +280,14 @@ function useSession() {
         token.current = result.token;
         P("");
       }
+      showHistory((current) =>
+        current &&
+        result.friends.some(
+          (f: Person) => f.accepted && f.name === current.name,
+        )
+          ? current
+          : undefined,
+      );
       set(result);
       O(false);
       return true;
@@ -284,6 +328,8 @@ function useSession() {
   }, [call]);
   return {
     data,
+    history,
+    showHistory,
     page,
     go,
     login,
@@ -311,8 +357,20 @@ function useSession() {
 }
 function Home() {
   const system = useColorScheme();
+  const [appeal, setAppeal] = useState<{ id: number; reason: string } | null>(
+    null,
+  );
+  const [increase, setIncrease] = useState<{
+    id: number;
+    amount: string;
+    reason: string;
+  } | null>(null);
+  const [reactionId, setReactionId] = useState<number | null>(null);
+  const [draftEmoji, setDraftEmoji] = useState("");
   const {
     data,
+    history,
+    showHistory,
     page,
     go,
     login,
@@ -487,6 +545,25 @@ function Home() {
   const me = data?.me,
     friends = data?.friends.filter((f) => f.accepted) || [],
     target = friends.find((f) => f.id === selected);
+  const viewed = history && friends.find((f) => f.name === history.name);
+  const reactingTo = data?.events.find((event) => event.id === reactionId);
+  function closeReaction() {
+    setReactionId(null);
+    setDraftEmoji("");
+  }
+  async function sendReaction() {
+    const emoji = draftEmoji.trim();
+    if (!reactingTo || !emoji || busy) return;
+    if (
+      emoji === reactingTo.emoji ||
+      (await call("react", {
+        name: reactingTo.name,
+        ref: reactingTo.id,
+        emoji,
+      }))
+    )
+      closeReaction();
+  }
   const board = me ? [me, ...friends].sort((a, b) => b.score - a.score) : [];
   const avatar = (
     <>
@@ -518,6 +595,158 @@ function Home() {
       }
       style={{ flex: 1 }}
     >
+      {viewed && history && (
+        <Modal
+          visible
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => showHistory(undefined)}
+        >
+          <LinearGradient
+            colors={
+              dark
+                ? ["#292052", "#100e1e", "#103339"]
+                : ["#e3dbff", "#f8f6ff", "#caefe9"]
+            }
+            style={{ flex: 1 }}
+          >
+            <SafeAreaView
+              style={{ flex: 1 }}
+              edges={["left", "right", "bottom"]}
+            >
+              <View style={{ ...row, padding: 18 }}>
+                <Avatar face={viewed.face} size={42} />
+                <View style={{ flex: 1 }}>
+                  {txt("Historique", 22, ink, true)}
+                  {txt("@" + history.name, 14, muted)}
+                </View>
+                {btn("Fermer", () => showHistory(undefined))}
+              </View>
+              <FlatList
+                data={history.events}
+                keyExtractor={(e) => String(e.id)}
+                contentContainerStyle={{
+                  gap: 12,
+                  paddingHorizontal: 18,
+                  paddingBottom: 30,
+                }}
+                refreshing={busy}
+                onRefresh={() => {
+                  void call("friendHistory", { name: history.name });
+                }}
+                ListHeaderComponent={glass(
+                  <>
+                    <View style={row}>
+                      <View style={{ flex: 1 }}>
+                        {txt(signed(history.score), 38, ink, true)}
+                        {txt(level(history.score), 16, accent, true)}
+                      </View>
+                      <Gauge score={history.score} />
+                    </View>
+                    {history.events.length > 0 && (
+                      <>
+                        <Graph score={history.score} events={history.events} />
+                        {txt(
+                          history.events.length === 100
+                            ? "100 dernières variations"
+                            : "Variations reçues",
+                          16,
+                          ink,
+                          true,
+                        )}
+                        {txt(
+                          "Seuls les motifs que tu as écrits sont visibles.",
+                          13,
+                          muted,
+                        )}
+                      </>
+                    )}
+                  </>,
+                )}
+                ListEmptyComponent={txt(
+                  "Aucune variation pour le moment.",
+                  16,
+                  muted,
+                )}
+                renderItem={({ item: e }) =>
+                  glass(
+                    <>
+                      <View style={row}>
+                        {txt(
+                          signed(e.delta),
+                          23,
+                          e.delta > 0 ? accent : dark ? "#ff8e99" : "#b51c40",
+                          true,
+                        )}
+                        <View style={{ flex: 1 }}>
+                          {txt(
+                            "Score après · " + signed(e.score),
+                            15,
+                            ink,
+                            true,
+                          )}
+                        </View>
+                      </View>
+                      {e.reason !== null && txt("Toi · " + e.reason)}
+                      {txt(new Date(e.at).toLocaleString("fr-FR"), 13, muted)}
+                    </>,
+                  )
+                }
+              />
+            </SafeAreaView>
+          </LinearGradient>
+        </Modal>
+      )}
+      {reactingTo && (
+        <Modal transparent animationType="fade" onRequestClose={closeReaction}>
+          <KeyboardAvoidingView
+            behavior="padding"
+            style={{
+              flex: 1,
+              justifyContent: "center",
+              paddingHorizontal: 22,
+              backgroundColor: "#09061d88",
+            }}
+          >
+            <View
+              style={{
+                padding: 22,
+                gap: 14,
+                borderRadius: 28,
+                backgroundColor: dark ? "#221f38" : "#f8f6ff",
+              }}
+            >
+              {txt("Réagir à @" + reactingTo.name, 19, ink, true)}
+              {txt(
+                "Choisis un emoji avec la touche 😊 ou 🌐 de ton clavier.",
+                15,
+                muted,
+              )}
+              <TextInput
+                autoFocus
+                accessibilityLabel="Emoji de réaction"
+                autoCorrect={false}
+                selectTextOnFocus
+                placeholder="😊"
+                value={draftEmoji}
+                onChangeText={setDraftEmoji}
+                onSubmitEditing={sendReaction}
+                returnKeyType="send"
+                style={{
+                  textAlign: "center",
+                  fontSize: 34,
+                  color: ink,
+                  backgroundColor: "#9485cf26",
+                  borderRadius: 18,
+                  padding: 10,
+                }}
+              />
+              {!!draftEmoji.trim() && btn("Envoyer", sendReaction, true)}
+              {btn("Annuler", closeReaction)}
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+      )}
       <StatusBar style={dark ? "light" : "dark"} />
       <View
         style={{
@@ -675,7 +904,7 @@ function Home() {
                         <View style={{ flex: 1 }}>
                           {txt(f === me ? "Moi" : "@" + f.name, 16, ink, true)}
                           {txt(
-                            f === me ? level(f.score) : "Modifier l’aura",
+                            f === me ? level(f.score) : "Points et historique",
                             12,
                             accent,
                           )}
@@ -685,6 +914,9 @@ function Home() {
                       </Pressable>
                       {target === f && (
                         <>
+                          {btn("Voir l’historique", () =>
+                            call("friendHistory", { name: f.name }),
+                          )}
                           <View style={{ ...row, flexWrap: "wrap" }}>
                             {[-50, -20, -5, 5, 20, 50].map((n) =>
                               btn(signed(n), () => D(n), delta === n),
@@ -800,29 +1032,133 @@ function Home() {
                         true,
                       )}
                       {txt(e.reason)}
+                      {!!e.appealReason &&
+                        txt(
+                          "Motif de @" + e.name + " · " + e.appealReason,
+                          16,
+                          ink,
+                        )}
                       {e.decision === "pending" ? (
                         <>
                           {txt("Retrait contesté")}
-                          {btn(
-                            "Rendre les points",
-                            () =>
-                              call("decide", {
-                                ref: e.id,
-                                name: e.name,
-                                refund: true,
-                              }),
-                            true,
-                          )}
-                          {btn("Maintenir", () =>
-                            call("decide", {
-                              ref: e.id,
-                              name: e.name,
-                              refund: false,
-                            }),
+                          {increase?.id === e.id ? (
+                            <>
+                              {txt(
+                                "Points supplémentaires à retirer (1 à " +
+                                  (100 + e.delta) +
+                                  ")",
+                                15,
+                              )}
+                              <TextInput
+                                autoFocus
+                                keyboardType="number-pad"
+                                accessibilityLabel="Points supplémentaires à retirer"
+                                value={increase.amount}
+                                onChangeText={(amount) =>
+                                  setIncrease({
+                                    ...increase,
+                                    amount: amount.replace(/[^0-9]/g, ""),
+                                  })
+                                }
+                                maxLength={2}
+                                placeholder="Montant"
+                                placeholderTextColor={muted}
+                                style={{
+                                  padding: 15,
+                                  borderRadius: 18,
+                                  backgroundColor: "#9386bf21",
+                                  fontSize: 16,
+                                  color: ink,
+                                }}
+                              />
+                              {field(
+                                "Justifie la hausse",
+                                increase.reason,
+                                (reason) =>
+                                  setIncrease({ ...increase, reason }),
+                              )}
+                              {Number(increase.amount) > 0 &&
+                              Number(increase.amount) <= 100 + e.delta ? (
+                                <>
+                                  {txt(
+                                    "Retrait total · " +
+                                      e.delta +
+                                      " → " +
+                                      (e.delta - Number(increase.amount)) +
+                                      " points",
+                                    16,
+                                    ink,
+                                    true,
+                                  )}
+                                  {!!increase.reason.trim() &&
+                                    btn(
+                                      "Confirmer le retrait supplémentaire",
+                                      async () => {
+                                        if (
+                                          await call("decide", {
+                                            ref: e.id,
+                                            name: e.name,
+                                            increase: Number(increase.amount),
+                                            reason: increase.reason.trim(),
+                                          })
+                                        )
+                                          setIncrease(null);
+                                      },
+                                      true,
+                                    )}
+                                </>
+                              ) : (
+                                !!increase.amount &&
+                                txt(
+                                  "Choisis entre 1 et " +
+                                    (100 + e.delta) +
+                                    " points.",
+                                  14,
+                                  muted,
+                                )
+                              )}
+                              {btn("Annuler", () => setIncrease(null))}
+                            </>
+                          ) : (
+                            <>
+                              {btn(
+                                "Annuler le retrait · +" + -e.delta,
+                                () =>
+                                  call("decide", {
+                                    ref: e.id,
+                                    name: e.name,
+                                    refund: true,
+                                  }),
+                                true,
+                              )}
+                              {btn("Maintenir le retrait · " + e.delta, () =>
+                                call("decide", {
+                                  ref: e.id,
+                                  name: e.name,
+                                  refund: false,
+                                }),
+                              )}
+                              {e.delta > -100 &&
+                                btn("Augmenter le retrait", () =>
+                                  setIncrease({
+                                    id: e.id,
+                                    amount: "",
+                                    reason: "",
+                                  }),
+                                )}
+                            </>
                           )}
                         </>
                       ) : (
-                        e.decision && txt(labels[e.decision])
+                        e.decision &&
+                        txt(
+                          e.extraDelta
+                            ? "Retrait porté à " +
+                                (e.delta + e.extraDelta) +
+                                " points · " +
+                                e.extraReason
+                            : labels[e.decision],
+                        )
                       )}
                     </>,
                     e.id,
@@ -848,8 +1184,8 @@ function Home() {
                         {txt("@" + e.name)}
                       </View>
                       {txt(e.reason)}
-                      <View style={{ ...row, flexWrap: "wrap" }}>
-                        {["😂", "❤️", "😭", "🔥"].map((emoji) =>
+                      <View style={{ ...row, gap: 5, flexWrap: "wrap" }}>
+                        {quickReactions.map((emoji) =>
                           btn(
                             emoji,
                             () =>
@@ -857,13 +1193,121 @@ function Home() {
                             emoji === e.emoji,
                           ),
                         )}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            e.emoji && !quickReactions.includes(e.emoji)
+                              ? "Changer ma réaction " + e.emoji
+                              : "Choisir un autre emoji"
+                          }
+                          disabled={busy}
+                          onPress={() => {
+                            setDraftEmoji("");
+                            setReactionId(e.id);
+                          }}
+                          style={({ pressed }) => ({
+                            width: 44,
+                            height: 44,
+                            opacity: pressed ? 0.55 : 1,
+                            borderRadius: 22,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            backgroundColor: "#9485cf26",
+                            borderWidth: 1,
+                            borderColor: accent,
+                          })}
+                        >
+                          <View
+                            style={{
+                              width: 18,
+                              height: 2,
+                              borderRadius: 1,
+                              backgroundColor: accent,
+                            }}
+                          />
+                          <View
+                            style={{
+                              position: "absolute",
+                              width: 2,
+                              height: 18,
+                              borderRadius: 1,
+                              backgroundColor: accent,
+                            }}
+                          />
+                        </Pressable>
                       </View>
+                      {e.emoji &&
+                        !quickReactions.includes(e.emoji) &&
+                        txt("Ma réaction " + e.emoji, 16, ink)}
+                      {!!e.appealReason &&
+                        txt("Ma contestation · " + e.appealReason, 16, ink)}
                       {e.decision
-                        ? txt(labels[e.decision], 14, accent)
-                        : e.delta < 0 &&
-                          btn("Contester", () =>
-                            call("appeal", { name: e.name, ref: e.id }),
-                          )}
+                        ? txt(
+                            e.extraDelta
+                              ? "Retrait porté à " +
+                                  (e.delta + e.extraDelta) +
+                                  " points"
+                              : labels[e.decision],
+                            14,
+                            accent,
+                          )
+                        : e.adjustmentFor
+                          ? txt("Supplément après contestation", 14, accent)
+                          : e.delta < 0 &&
+                            (appeal?.id === e.id ? (
+                              <>
+                                {txt(
+                                  "Raison de la contestation",
+                                  16,
+                                  ink,
+                                  true,
+                                )}
+                                <TextInput
+                                  autoFocus
+                                  multiline
+                                  maxLength={280}
+                                  editable={!busy}
+                                  accessibilityLabel="Raison de la contestation"
+                                  placeholder="Pourquoi contestes-tu ce retrait ?"
+                                  placeholderTextColor={muted}
+                                  value={appeal.reason}
+                                  onChangeText={(reason) =>
+                                    setAppeal({ id: e.id, reason })
+                                  }
+                                  style={{
+                                    minHeight: 88,
+                                    maxHeight: 140,
+                                    textAlignVertical: "top",
+                                    padding: 12,
+                                    fontSize: 16,
+                                    color: ink,
+                                    backgroundColor: "#9485cf26",
+                                    borderRadius: 16,
+                                  }}
+                                />
+                                {txt(appeal.reason.length + "/280", 13, muted)}
+                                {!!appeal.reason.trim() &&
+                                  btn(
+                                    "Envoyer la contestation",
+                                    async () => {
+                                      if (
+                                        await call("appeal", {
+                                          name: e.name,
+                                          ref: e.id,
+                                          appealReason: appeal.reason.trim(),
+                                        })
+                                      )
+                                        setAppeal(null);
+                                    },
+                                    true,
+                                  )}
+                                {btn("Annuler", () => setAppeal(null))}
+                              </>
+                            ) : (
+                              btn("Contester", () =>
+                                setAppeal({ id: e.id, reason: "" }),
+                              )
+                            ))}
                       {txt(new Date(e.at).toLocaleString("fr-FR"), 13, muted)}
                     </>,
                     e.id,

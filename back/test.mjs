@@ -67,18 +67,38 @@ test("Réactions, recours et défis entre amis", async () => {
   const req = { name: "alice", ref };
   await call("react", c, { ...req, emoji: "😂" }, 403);
   await call("react", b, { ...req, emoji: "😂" });
-  await call("appeal", b, req);
+  for (const appealReason of [undefined, "  ", 12, "a".repeat(281)]) {
+    await call("appeal", b, { ...req, appealReason }, 400);
+  }
+  const appealReason = "Le train était en retard.";
+  await call("appeal", b, { ...req, appealReason: " " + appealReason + " " });
+  assert.equal((await call("state", a)).sent[0].appealReason, appealReason);
   assert.equal((await call("state", a)).sent[0].emoji, "😂");
+  await call("react", b, { ...req, emoji: "😡" });
+  assert.equal((await call("state", b)).events[0].emoji, "😡");
+  assert.equal((await call("state", a)).sent[0].emoji, "😡");
+  for (const emoji of ["❤️", "❤", "👩🏾‍💻", "🇫🇷", "1️⃣", "👨‍👩‍👧‍👦", "🫶🏻", "🪩"]) {
+    await call("react", b, { ...req, emoji });
+    assert.equal((await call("state", a)).sent[0].emoji, emoji);
+    assert.equal((await call("state", b)).events[0].emoji, emoji);
+  }
+  for (const emoji of ["", "1", "ok", "😂😂", "🔥!", "😡\n", ["😂"], null]) {
+    await call("react", b, { ...req, emoji }, 400);
+  }
+  assert.equal((await call("state", a)).sent[0].emoji, "🪩");
   await call("decide", b, { ...req, refund: true }, 403);
   const decision = { name: "bob", ref, refund: true };
   await call("decide", a, decision);
   await call("decide", a, decision, 403);
+  const original = (await call("state", b)).events.find((e) => e.id === ref);
+  assert.equal(original.appealReason, appealReason);
+  assert.equal(original.reason, gift.reason);
   assert.equal((await call("state", b)).me.score, 100);
   await call("change", a, gift);
   const second = (await call("state", b)).events[0].id;
-  await call("appeal", b, { ...req, ref: second });
+  await call("appeal", b, { ...req, ref: second, appealReason });
   await call("decide", a, { ...decision, ref: second, refund: false });
-  await call("appeal", b, { ...req, ref: second }, 400);
+  await call("appeal", b, { ...req, ref: second, appealReason }, 400);
   const state = await call("challenge", a, {
     name: "bob",
     reason: "Chanter",
@@ -99,4 +119,94 @@ test("Réactions, recours et défis entre amis", async () => {
   for (let i = 0; i < 13; i++) await call("change", a, { ...gift, delta: 100 });
   await call("change", a, { ...gift, delta: 30 });
   assert.equal((await call("state", b)).badges.length, 3);
+});
+
+test("Historique privé, accessible uniquement pendant une amitié active", async () => {
+  const user = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🐸" }))
+      .token;
+  const a = await user("alice_hist"),
+    b = await user("bob_hist"),
+    c = await user("zoe_hist");
+  const target = { name: "bob_hist" };
+  const view = (token, status = 200) =>
+    call("friendHistory", token, target, status);
+  await view("", 401);
+  await view(a, 403);
+  await view(b, 403);
+  await call("invite", a, target);
+  await view(a, 403);
+  await call("accept", b, { name: "alice_hist" });
+  assert.deepEqual((await view(a)).history, {
+    ...target,
+    score: 100,
+    events: [],
+  });
+  await call("invite", b, { name: "zoe_hist" });
+  await call("accept", c, target);
+  await call("change", a, { ...target, reason: "Merci", delta: 20 });
+  await call("change", c, { ...target, reason: "Secret", delta: -50 });
+  const { history } = await view(a);
+  assert.equal(history.score, 70);
+  assert.deepEqual(
+    history.events.map((e) => [e.score, e.delta, e.reason]),
+    [
+      [70, -50, null],
+      [120, 20, "Merci"],
+    ],
+  );
+  assert.ok(!JSON.stringify(history).includes("zoe_hist"));
+  assert.ok(!JSON.stringify(history).includes("Secret"));
+  assert.equal((await view(c)).history.events[0].reason, "Secret");
+  await call("friendHistory", a, { name: "zoe_hist", viewer: b }, 403);
+  await call("remove", b, { name: "alice_hist" });
+  await view(a, 403);
+});
+
+test("Hausse du retrait une seule fois, dans les limites du score", async () => {
+  const register = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🐸" }))
+      .token;
+  const a = await register("marie"),
+    b = await register("paul");
+  await call("invite", a, { name: "paul" });
+  await call("accept", b, { name: "marie" });
+  const debit = (delta) =>
+    call("change", a, { name: "paul", reason: "Retard", delta });
+  await debit(-20);
+  const ref = (await call("state", b)).events[0].id;
+  const appeal = { name: "marie", ref, appealReason: "Grève" };
+  await call("appeal", b, appeal);
+  const decision = {
+    name: "paul",
+    ref,
+    increase: 30,
+    reason: "Deuxième retard",
+  };
+  for (const invalid of [
+    { increase: 0 },
+    { increase: -1 },
+    { increase: 81 },
+    { increase: 1.5 },
+    { reason: " " },
+    { refund: true },
+  ])
+    await call("decide", a, { ...decision, ...invalid }, 400);
+  await call("decide", b, { ...decision, name: "marie" }, 403);
+  const sent = (await call("decide", a, decision)).sent[0];
+  assert.equal(sent.extraDelta, -30);
+  assert.equal(sent.extraReason, decision.reason);
+  await call("decide", a, decision, 403);
+  const state = await call("state", b);
+  assert.equal(state.me.score, 50);
+  assert.equal(state.events[0].adjustmentFor, ref);
+  assert.equal(state.events[1].decision, "increased");
+  await call("appeal", b, { ...appeal, ref: state.events[0].id }, 400);
+  for (let i = 0; i < 10; i++) await debit(-100);
+  await debit(-20);
+  const last = (await call("state", b)).events[0].id;
+  await call("appeal", b, { ...appeal, ref: last });
+  await call("decide", a, { ...decision, ref: last, increase: 31 }, 400);
+  await call("decide", a, { ...decision, ref: last });
+  assert.equal((await call("state", b)).me.score, -1000);
 });

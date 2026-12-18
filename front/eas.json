@@ -4,6 +4,8 @@
   },
   "build": {
     "production": {
+      "distribution": "store",
+      "environment": "production",
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://aura-api-eight-murex.vercel.app/api"
@@ -11,6 +13,11 @@
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "6848728656",
+        "appleTeamId": "489Y4A3XVR"
+      }
+    }
   }
 }

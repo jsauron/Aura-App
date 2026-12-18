@@ -1,3 +1,4 @@
+import { friendHistory } from "./history.js";
 import { createClient } from "@libsql/client";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
@@ -11,10 +12,26 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS links(sender INTEGER, recipient INTEGER, accepted INTEGER DEFAULT 0)",
   "CREATE UNIQUE INDEX IF NOT EXISTS pair ON links(min(sender,recipient),max(sender,recipient))",
   "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, actor INTEGER, target INTEGER, delta INTEGER, reason TEXT, at INTEGER)",
-  "CREATE TABLE IF NOT EXISTS feedback(eid INTEGER PRIMARY KEY,emoji TEXT,decision TEXT)",
+  "CREATE TABLE IF NOT EXISTS feedback(eid INTEGER PRIMARY KEY,emoji TEXT,decision TEXT,appealReason TEXT)",
+  "CREATE TABLE IF NOT EXISTS increases(original INTEGER PRIMARY KEY, adjustment INTEGER UNIQUE NOT NULL)",
   "CREATE TABLE IF NOT EXISTS quests(id INTEGER PRIMARY KEY,owner INTEGER,player INTEGER,title TEXT,points INTEGER,status TEXT)",
   "CREATE INDEX IF NOT EXISTS history ON events(target,id)",
 ];
+async function migrate() {
+  await db.batch(SCHEMA, "write");
+  // Databases created before appeal reasons lack this column.
+  if (
+    !(await one(
+      "SELECT 1 FROM pragma_table_info('feedback') WHERE name='appealReason'",
+    ))
+  )
+    await db
+      .execute("ALTER TABLE feedback ADD COLUMN appealReason TEXT")
+      .catch((e) => {
+        // Another instance may have added it concurrently.
+        if (!/duplicate column/i.test(e.message)) throw e;
+      });
+}
 // Turso in production (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN), local SQLite file otherwise.
 let db, ready;
 function open() {
@@ -25,7 +42,7 @@ function open() {
         "file:" + (process.env.AURA_DB || "aura.sqlite"),
       authToken: process.env.TURSO_AUTH_TOKEN,
     });
-    ready = db.batch(SCHEMA, "write").catch((e) => {
+    ready = migrate().catch((e) => {
       ready = null;
       throw e;
     });
@@ -94,11 +111,11 @@ async function state(id) {
     id,
   );
   const events = await all(
-    `SELECT e.id,name,delta,reason,at,emoji,decision FROM events e JOIN users ON actor=users.id LEFT JOIN feedback ON eid=e.id WHERE target=? ORDER BY e.id DESC LIMIT 100`,
+    `SELECT e.id,name,e.delta,e.reason,e.at,emoji,decision,appealReason, i.original AS adjustmentFor, extra.delta AS extraDelta FROM events e JOIN users ON e.actor=users.id LEFT JOIN feedback ON eid=e.id LEFT JOIN increases i ON i.adjustment=e.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.target=? ORDER BY e.id DESC LIMIT 100`,
     id,
   );
   const sent = await all(
-    `SELECT e.id,name,delta,reason,emoji,decision FROM feedback JOIN events e ON eid=e.id JOIN users ON target=users.id WHERE actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
+    `SELECT e.id,name,e.delta,e.reason,emoji,decision,appealReason,extra.delta AS extraDelta,extra.reason AS extraReason FROM feedback JOIN events e ON eid=e.id JOIN users ON e.target=users.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
     id,
   );
   const quests = await all(
@@ -165,6 +182,9 @@ async function state(id) {
     badges: [...badges],
   };
 }
+// Unicode sequences include flags, skin tones and joined characters.
+const singleEmoji = new RegExp("^(?:\\p{RGI_Emoji})$", "v");
+
 async function social(b, id, target, actor) {
   const { action, ref, delta, emoji } = b;
   check(
@@ -182,22 +202,24 @@ async function social(b, id, target, actor) {
     check(
       (
         await run(
-          "UPDATE users SET score=score+? WHERE id=? AND score+?<=1000",
+          "UPDATE users SET score=score+? WHERE id=? AND score+? BETWEEN -1000 AND 1000",
           points,
           target,
           points,
         )
       ).changes,
-      "La récompense dépasserait 1 000 points.",
+      "Limite de la jauge atteinte.",
     );
-    await run(
-      "INSERT INTO events(actor,target,delta,reason,at) VALUES(?,?,?,?,?)",
-      id,
-      target,
-      points,
-      reason,
-      Date.now(),
-    );
+    return (
+      await run(
+        "INSERT INTO events(actor,target,delta,reason,at) VALUES(?,?,?,?,?)",
+        id,
+        target,
+        points,
+        reason,
+        Date.now(),
+      )
+    ).lastInsertRowid;
   };
   if (action === "challenge") {
     const title = typeof b.reason === "string" && b.reason.trim();
@@ -248,13 +270,37 @@ async function social(b, id, target, actor) {
   );
   if (action === "decide") {
     check(
-      e?.actor === id &&
-        e.target === target &&
-        e.decision === "pending" &&
-        typeof b.refund === "boolean",
+      e?.actor === id && e.target === target && e.decision === "pending",
       "Décision indisponible",
       403,
     );
+    if (b.increase !== undefined) {
+      const reason = typeof b.reason === "string" ? b.reason.trim() : "";
+      const total = -e.delta + b.increase;
+      check(
+        b.refund === undefined &&
+          Number.isInteger(b.increase) &&
+          b.increase > 0 &&
+          total <= 100,
+        "Le retrait total doit augmenter sans dépasser 100 points.",
+      );
+      check(
+        reason && reason.length <= 140,
+        "Justifie la hausse en 140 caractères maximum.",
+      );
+      const adjustment = await award(-b.increase, reason);
+      await run(
+        "INSERT INTO increases(original,adjustment) VALUES(?,?)",
+        ref,
+        adjustment,
+      );
+      await run("UPDATE feedback SET decision='increased' WHERE eid=?", ref);
+      return [
+        "@" + actor + " porte le retrait à −" + total + " points",
+        "−" + b.increase + " en plus · " + reason,
+      ];
+    }
+    check(typeof b.refund === "boolean", "Décision invalide");
     if (b.refund) await award(-e.delta, "↩ " + e.reason);
     await run(
       "UPDATE feedback SET decision=? WHERE eid=?",
@@ -265,7 +311,12 @@ async function social(b, id, target, actor) {
   }
   check(e?.target === id && e.actor === target, "Action interdite", 403);
   if (action === "react") {
-    check(["😂", "❤️", "😭", "🔥"].includes(emoji), "Réaction invalide");
+    check(
+      typeof emoji === "string" &&
+        emoji.length <= 64 &&
+        (singleEmoji.test(emoji) || singleEmoji.test(emoji + "\uFE0F")),
+      "Choisis un seul emoji, sans texte.",
+    );
     await run(
       "INSERT INTO feedback(eid,emoji) VALUES(?,?) ON CONFLICT(eid) DO UPDATE SET emoji=excluded.emoji",
       ref,
@@ -274,14 +325,24 @@ async function social(b, id, target, actor) {
     return [emoji + " @" + actor + " a réagi", e.reason];
   }
   check(
-    action === "appeal" && e.delta < 0 && !e.decision,
+    action === "appeal" &&
+      e.delta < 0 &&
+      !e.decision &&
+      !(await one("SELECT 1 FROM increases WHERE adjustment=?", ref)),
     "Contestation indisponible",
   );
-  await run(
-    "INSERT INTO feedback(eid,decision) VALUES(?,'pending') ON CONFLICT(eid) DO UPDATE SET decision='pending'",
-    ref,
+  const appealReason =
+    typeof b.appealReason === "string" ? b.appealReason.trim() : "";
+  check(
+    appealReason.length > 0 && appealReason.length <= 280,
+    "Précise la raison de ta contestation en 280 caractères maximum.",
   );
-  return ["@" + actor + " conteste le retrait", e.reason];
+  await run(
+    "INSERT INTO feedback(eid,decision,appealReason) VALUES(?,'pending',?) ON CONFLICT(eid) DO UPDATE SET decision='pending',appealReason=excluded.appealReason",
+    ref,
+    appealReason,
+  );
+  return ["@" + actor + " conteste le retrait", appealReason];
 }
 async function notify(id, title, body) {
   const tokens = await all(
@@ -368,6 +429,11 @@ export async function POST(req) {
       )
     )?.uid;
     check(id, "Reconnecte-toi", 401);
+    if (action === "friendHistory") {
+      const history = await friendHistory(all, id, name);
+      check(history, "Historique réservé aux amis", 403);
+      return json({ history });
+    }
     if (action === "logout") {
       await run("DELETE FROM sessions WHERE token=?", token);
       return json({});

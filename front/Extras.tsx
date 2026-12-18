@@ -41,6 +41,9 @@ export type Extra = {
     name: string;
     id: number;
     decision: string;
+    extraDelta?: number | null;
+    extraReason?: string | null;
+    appealReason?: string | null;
     emoji: string;
     reason: string;
     delta: number;
