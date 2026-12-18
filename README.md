@@ -72,3 +72,16 @@ if (action === "friendHistory") {
 ```
 
 Déployer le serveur avant de distribuer le nouveau client. Rejouer les contrôles de `back/test.mjs` avec des profils de démonstration sur une base de test, notamment l’accès dans les deux sens, le masquage des motifs de tiers et la révocation dès la suppression de l’amitié.
+
+### Mises à jour iOS avec EAS Update
+
+Depuis `front/`, pour publier une modification JavaScript ou des ressources compatibles sur le canal partagé par les testeurs, remplacer le message par le résumé du changement.
+
+```sh
+npx tsc --noEmit && npx expo lint
+npx eas-cli@latest update --platform ios --channel production --environment production --message "Résumé du changement"
+```
+
+Le push Git seul ne publie rien sur EAS Update. L’application vérifie les mises à jour au lancement, les télécharge en arrière-plan et les applique au démarrage suivant. Vérifier le canal et la version de runtime dans le tableau de bord Expo. Les builds 1 et 2 ne prennent pas en charge ce mécanisme.
+
+Si l’empreinte native change (module natif, configuration iOS, SDK), distribuer un nouveau build TestFlight avec `npx eas-cli@latest build --platform ios --profile production --auto-submit`. Les modifications du serveur nécessitent toujours un déploiement séparé. L’URL de production par défaut dans App.tsx doit rester cohérente avec eas.json et l’environnement EAS production.

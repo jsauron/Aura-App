@@ -5,6 +5,7 @@
   "build": {
     "production": {
       "distribution": "store",
+      "channel": "production",
       "environment": "production",
       "autoIncrement": true,
       "env": {

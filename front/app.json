@@ -3,10 +3,17 @@
     "name": "Aura App",
     "slug": "aura-app",
     "version": "1.0.0",
+    "runtimeVersion": { "policy": "fingerprint" },
+    "updates": {
+      "url": "https://u.expo.dev/4311be9f-5a60-4592-8d91-2a53c23ce4b3",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.jsauron.aura",
+      "config": { "usesNonExemptEncryption": false },
       "supportsTablet": false
     },
     "plugins": [
