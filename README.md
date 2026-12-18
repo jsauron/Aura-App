@@ -32,13 +32,13 @@ Départ à 100. Le trait central indique zéro. Les jauges évoluent entre −1 
 
 ## Avant distribution iOS
 
-- Vérifier la persistance des comptes et des scores sur Turso. Le dossier `back/` utilise encore SQLite sur disque et ne doit pas remplacer le déploiement Turso en l’état.
+- back est déployé sur Vercel (projet aura-api, https://aura-api-eight-murex.vercel.app/api) avec une base Turso (libSQL) fournie par l’intégration Vercel, qui définit TURSO_DATABASE_URL et TURSO_AUTH_TOKEN. Sans ces variables, back utilise un fichier SQLite local (AURA_DB, par défaut aura.sqlite). Déployer avec `vercel deploy --prod` depuis back. Prévoir sauvegardes et limitation des requêtes. Ajouter modération, suppression de compte et plafonds anti-abus avant ouverture publique.
 - Vérifier le bundle ID proposé com.jsauron.aura, associer front à un projet EAS avec eas init, vérifier que EXPO_PUBLIC_API_URL ne remplace pas l’URL par une adresse locale puis lancer eas build --platform ios avec un compte Apple Developer et une clé APNs.
 - Sur chaque iPhone, activer les notifications dans Profil. Tester une invitation puis une variation avec l’app destinataire en arrière-plan. Le pseudo, le montant et la justification peuvent être visibles sur l’écran verrouillé. L’envoi Expo est immédiat sans nouvelle tentative ni vérification des reçus. Après reconnexion, réactiver les notifications.
 
 ## Contrôles
 
-- back — npm test (SQLite en mémoire, transport Expo simulé), npm run build
+- back — npm test (fichier SQLite temporaire, transport Expo simulé), npm run build
 - front — npx tsc --noEmit et npx expo export --platform ios
 
 ## Saison et défis
