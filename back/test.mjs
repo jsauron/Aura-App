@@ -94,3 +94,45 @@ test("Réactions, recours et défis entre amis", async () => {
   await call("change", a, { ...gift, delta: 30 });
   assert.equal((await call("state", b)).badges.length, 3);
 });
+
+test("Historique privé, accessible uniquement pendant une amitié active", async () => {
+  const user = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🐸" }))
+      .token;
+  const a = await user("alice_hist"),
+    b = await user("bob_hist"),
+    c = await user("zoe_hist");
+  const target = { name: "bob_hist" };
+  const view = (token, status = 200) =>
+    call("friendHistory", token, target, status);
+  await view("", 401);
+  await view(a, 403);
+  await view(b, 403);
+  await call("invite", a, target);
+  await view(a, 403);
+  await call("accept", b, { name: "alice_hist" });
+  assert.deepEqual((await view(a)).history, {
+    ...target,
+    score: 100,
+    events: [],
+  });
+  await call("invite", b, { name: "zoe_hist" });
+  await call("accept", c, target);
+  await call("change", a, { ...target, reason: "Merci", delta: 20 });
+  await call("change", c, { ...target, reason: "Secret", delta: -50 });
+  const { history } = await view(a);
+  assert.equal(history.score, 70);
+  assert.deepEqual(
+    history.events.map((e) => [e.score, e.delta, e.reason]),
+    [
+      [70, -50, null],
+      [120, 20, "Merci"],
+    ],
+  );
+  assert.ok(!JSON.stringify(history).includes("zoe_hist"));
+  assert.ok(!JSON.stringify(history).includes("Secret"));
+  assert.equal((await view(c)).history.events[0].reason, "Secret");
+  await call("friendHistory", a, { name: "zoe_hist", viewer: b }, 403);
+  await call("remove", b, { name: "alice_hist" });
+  await view(a, 403);
+});

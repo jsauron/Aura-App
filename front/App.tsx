@@ -16,6 +16,8 @@ import {
   AppState,
   Image,
   KeyboardAvoidingView,
+  Modal,
+  FlatList,
   Pressable,
   ScrollView,
   Text,
@@ -45,9 +47,7 @@ Notifications.setNotificationHandler({
 });
 const api =
   process.env.EXPO_PUBLIC_API_URL ||
-  "http://" +
-    (Constants.expoConfig?.hostUri?.split(":")[0] || "localhost") +
-    ":3000/api";
+  "https://aura-api-eight-murex.vercel.app/api";
 type Person = {
   id: number;
   name: string;
@@ -55,6 +55,17 @@ type Person = {
   score: number;
   sender?: number;
   accepted?: number;
+};
+type FriendHistory = {
+  name: string;
+  score: number;
+  events: {
+    id: number;
+    at: number;
+    score: number;
+    delta: number;
+    reason: string | null;
+  }[];
 };
 type State = Extra & {
   me: Person;
@@ -185,6 +196,7 @@ const labels: Record<string, string> = {
 };
 function useSession() {
   const [mode, setMode] = useState<string | null>(null);
+  const [history, showHistory] = useState<FriendHistory>();
   const [data, set] = useState<State>(),
     [page, go] = useState(0),
     [login, toggle] = useState(false),
@@ -227,12 +239,31 @@ function useSession() {
       if (res.status === 401 || (action === "logout" && res.ok)) {
         token.current = "";
         await Secure.deleteItemAsync("session");
+        showHistory(undefined);
         set(undefined);
         go(0);
         S(0);
         R("");
         B("");
         F(faces[0]);
+        return true;
+      }
+      if (action === "friendHistory") {
+        if (
+          !res.ok ||
+          !result.history ||
+          result.history.name !== (params as { name: string }).name
+        ) {
+          Alert.alert(
+            "Historique indisponible",
+            res.status === 403
+              ? "Vous devez être amis pour consulter cet historique."
+              : "Cette version du serveur ne permet pas encore de consulter cet historique.",
+          );
+          return false;
+        }
+        showHistory(result.history);
+        O(false);
         return true;
       }
       if (!res.ok) {
@@ -244,6 +275,14 @@ function useSession() {
         token.current = result.token;
         P("");
       }
+      showHistory((current) =>
+        current &&
+        result.friends.some(
+          (f: Person) => f.accepted && f.name === current.name,
+        )
+          ? current
+          : undefined,
+      );
       set(result);
       O(false);
       return true;
@@ -284,6 +323,8 @@ function useSession() {
   }, [call]);
   return {
     data,
+    history,
+    showHistory,
     page,
     go,
     login,
@@ -313,6 +354,8 @@ function Home() {
   const system = useColorScheme();
   const {
     data,
+    history,
+    showHistory,
     page,
     go,
     login,
@@ -487,6 +530,7 @@ function Home() {
   const me = data?.me,
     friends = data?.friends.filter((f) => f.accepted) || [],
     target = friends.find((f) => f.id === selected);
+  const viewed = history && friends.find((f) => f.name === history.name);
   const board = me ? [me, ...friends].sort((a, b) => b.score - a.score) : [];
   const avatar = (
     <>
@@ -518,6 +562,108 @@ function Home() {
       }
       style={{ flex: 1 }}
     >
+      {viewed && history && (
+        <Modal
+          visible
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => showHistory(undefined)}
+        >
+          <LinearGradient
+            colors={
+              dark
+                ? ["#292052", "#100e1e", "#103339"]
+                : ["#e3dbff", "#f8f6ff", "#caefe9"]
+            }
+            style={{ flex: 1 }}
+          >
+            <SafeAreaView
+              style={{ flex: 1 }}
+              edges={["left", "right", "bottom"]}
+            >
+              <View style={{ ...row, padding: 18 }}>
+                <Avatar face={viewed.face} size={42} />
+                <View style={{ flex: 1 }}>
+                  {txt("Historique", 22, ink, true)}
+                  {txt("@" + history.name, 14, muted)}
+                </View>
+                {btn("Fermer", () => showHistory(undefined))}
+              </View>
+              <FlatList
+                data={history.events}
+                keyExtractor={(e) => String(e.id)}
+                contentContainerStyle={{
+                  gap: 12,
+                  paddingHorizontal: 18,
+                  paddingBottom: 30,
+                }}
+                refreshing={busy}
+                onRefresh={() => {
+                  void call("friendHistory", { name: history.name });
+                }}
+                ListHeaderComponent={glass(
+                  <>
+                    <View style={row}>
+                      <View style={{ flex: 1 }}>
+                        {txt(signed(history.score), 38, ink, true)}
+                        {txt(level(history.score), 16, accent, true)}
+                      </View>
+                      <Gauge score={history.score} />
+                    </View>
+                    {history.events.length > 0 && (
+                      <>
+                        <Graph score={history.score} events={history.events} />
+                        {txt(
+                          history.events.length === 100
+                            ? "100 dernières variations"
+                            : "Variations reçues",
+                          16,
+                          ink,
+                          true,
+                        )}
+                        {txt(
+                          "Seuls les motifs que tu as écrits sont visibles.",
+                          13,
+                          muted,
+                        )}
+                      </>
+                    )}
+                  </>,
+                )}
+                ListEmptyComponent={txt(
+                  "Aucune variation pour le moment.",
+                  16,
+                  muted,
+                )}
+                renderItem={({ item: e }) =>
+                  glass(
+                    <>
+                      <View style={row}>
+                        {txt(
+                          signed(e.delta),
+                          23,
+                          e.delta > 0 ? accent : dark ? "#ff8e99" : "#b51c40",
+                          true,
+                        )}
+                        <View style={{ flex: 1 }}>
+                          {txt(
+                            "Score après · " + signed(e.score),
+                            15,
+                            ink,
+                            true,
+                          )}
+                        </View>
+                      </View>
+                      {e.reason !== null && txt("Toi · " + e.reason)}
+                      {txt(new Date(e.at).toLocaleString("fr-FR"), 13, muted)}
+                    </>,
+                  )
+                }
+              />
+            </SafeAreaView>
+          </LinearGradient>
+        </Modal>
+      )}
       <StatusBar style={dark ? "light" : "dark"} />
       <View
         style={{
@@ -675,7 +821,7 @@ function Home() {
                         <View style={{ flex: 1 }}>
                           {txt(f === me ? "Moi" : "@" + f.name, 16, ink, true)}
                           {txt(
-                            f === me ? level(f.score) : "Modifier l’aura",
+                            f === me ? level(f.score) : "Points et historique",
                             12,
                             accent,
                           )}
@@ -685,6 +831,9 @@ function Home() {
                       </Pressable>
                       {target === f && (
                         <>
+                          {btn("Voir l’historique", () =>
+                            call("friendHistory", { name: f.name }),
+                          )}
                           <View style={{ ...row, flexWrap: "wrap" }}>
                             {[-50, -20, -5, 5, 20, 50].map((n) =>
                               btn(signed(n), () => D(n), delta === n),

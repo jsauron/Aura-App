@@ -2,7 +2,9 @@
 
 Application mobile entre amis, en français. Deux projets npm indépendants. Node 24 recommandé.
 
-## Démarrage local
+## Démarrage
+
+Le client utilise par défaut `https://aura-api-eight-murex.vercel.app/api`. Pour utiliser cette API, lancer uniquement le terminal du front. Pour tester avec une base isolée, suivre les deux étapes ci-dessous et configurer `front/.env` avant de lancer Expo.
 
 Dans un premier terminal à la racine du dépôt
 
@@ -20,7 +22,7 @@ npm ci
 npm start
 ```
 
-Ouvrir sur un iPhone du même réseau avec une version compatible d’Expo Go pour tester hors push, ou utiliser une build iOS. Le client déduit l’adresse du Mac depuis Metro sur le port 3000. Pour la remplacer, créer front/.env avec EXPO_PUBLIC_API_URL=http://IP_DU_MAC:3000/api. Utiliser uniquement des comptes fictifs sur un réseau de confiance en HTTP.
+Pour le serveur local, créer `front/.env` avec `EXPO_PUBLIC_API_URL=http://IP_DU_MAC:3000/api`. Ouvrir sur un iPhone du même réseau. Utiliser uniquement des comptes fictifs sur un réseau de confiance en HTTP.
 
 ## Parcours
 
@@ -30,8 +32,8 @@ Départ à 100. Le trait central indique zéro. Les jauges évoluent entre −1 
 
 ## Avant distribution iOS
 
-- Héberger back en HTTPS avec Node et un disque persistant pour SQLite (AURA_DB, par défaut aura.sqlite). Prévoir une instance unique, sauvegardes et limitation des requêtes. Ajouter modération, suppression de compte et plafonds anti-abus avant ouverture publique.
-- Vérifier le bundle ID proposé com.jsauron.aura, associer front à un projet EAS avec eas init, configurer EXPO_PUBLIC_API_URL pour la build puis lancer eas build --platform ios avec un compte Apple Developer et une clé APNs.
+- Vérifier la persistance des comptes et des scores sur Turso. Le dossier `back/` utilise encore SQLite sur disque et ne doit pas remplacer le déploiement Turso en l’état.
+- Vérifier le bundle ID proposé com.jsauron.aura, associer front à un projet EAS avec eas init, vérifier que EXPO_PUBLIC_API_URL ne remplace pas l’URL par une adresse locale puis lancer eas build --platform ios avec un compte Apple Developer et une clé APNs.
 - Sur chaque iPhone, activer les notifications dans Profil. Tester une invitation puis une variation avec l’app destinataire en arrière-plan. Le pseudo, le montant et la justification peuvent être visibles sur l’écran verrouillé. L’envoi Expo est immédiat sans nouvelle tentative ni vérification des reçus. Après reconnexion, réactiver les notifications.
 
 ## Contrôles
@@ -48,3 +50,25 @@ Mettre à jour le serveur avant le client. Le serveur ajoute les tables au déma
 - Bilan — classement net du lundi à 00 h UTC, historique des 100 dernières variations, trois badges permanents, bilan du mois en cours et des mois actifs. Le partage génère une image 1080 × 1920 sans les motifs privés. Les destinations dépendent des apps installées.
 - Profil — montrer son QR à un ami, qui le scanne dans Cercle puis confirme l’invitation. Appliquer manuellement la variante d’icône du score actuel.
 - Widget — le dernier score lu par l’app est transmis à WidgetKit. Aucun rafraîchissement serveur autonome en arrière-plan. Tester sur deux iPhone les changements de score, vibrations, confettis, notifications, widget, déconnexion, QR, icônes et partage.
+
+## Historique d’un ami
+
+Dans Cercle, toucher un ami du classement puis « Voir l’historique ». Tirer vers le bas pour actualiser. La vue affiche les 100 dernières variations reçues, de la plus récente à la plus ancienne. Seules les justifications écrites par la personne qui consulte sont visibles. L’historique personnel dans Activité reste inchangé.
+
+Le client envoie `POST /api` avec le jeton de session habituel et `{"action":"friendHistory","name":"pseudo"}`. La réponse contient `history.name`, `history.score` et `history.events`. Chaque événement contient son identifiant, sa date en millisecondes, sa variation, le score juste après cette variation et un motif éventuellement nul. Le serveur refuse une session absente ou expirée (401) et toute consultation sans amitié active (403).
+
+### Intégration sur le serveur Turso
+
+Réutiliser `back/app/api/history.js` si les tables et colonnes sont celles de ce dépôt. Aucun changement de schéma nécessaire. Avec un client libSQL nommé `client`, importer `friendHistory` et ajouter ce bloc dans la route POST après validation de la session et normalisation du pseudo, avant les actions qui modifient les données. La variable `id` doit provenir de la session authentifiée.
+
+```js
+if (action === "friendHistory") {
+  const readRows = async (sql, ...args) => (await client.execute({ sql, args })).rows;
+  const history = await friendHistory(readRows, id, name);
+  return history
+    ? Response.json({ history })
+    : Response.json({ error: "Historique réservé aux amis" }, { status: 403 });
+}
+```
+
+Déployer le serveur avant de distribuer le nouveau client. Rejouer les contrôles de `back/test.mjs` avec des profils de démonstration sur une base de test, notamment l’accès dans les deux sens, le masquage des motifs de tiers et la révocation dès la suppression de l’amitié.

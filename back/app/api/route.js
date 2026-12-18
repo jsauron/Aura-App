@@ -1,3 +1,4 @@
+import { friendHistory } from "./history.js";
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -326,6 +327,11 @@ export async function POST(req) {
       Date.now(),
     )?.uid;
     check(id, "Reconnecte-toi", 401);
+    if (action === "friendHistory") {
+      const history = await friendHistory(all, id, name);
+      check(history, "Historique réservé aux amis", 403);
+      return json({ history });
+    }
     if (action === "logout") {
       run("DELETE FROM sessions WHERE token=?", token);
       return json({});
@@ -407,7 +413,7 @@ export async function POST(req) {
         try {
           check(
             one(
-              "SELECT 1 FROM links WHERE accepted=1 AND ((sender=? AND recipient=?) OR (sender=? AND recipient=?))",
+              "SELECT 1 FROM links WHERE accepted=1 AND ((sender=? AND recipient=?) OR (recipient=? AND sender=?))",
               id,
               target,
               id,

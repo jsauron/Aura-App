@@ -16,7 +16,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Choisis ta photo de profil Aura.",
-          "cameraPermission": false,
+          "cameraPermission": "Scanner le QR code d’un ami.",
           "microphonePermission": false
         }
       ],
@@ -36,7 +36,9 @@
               "displayName": "Mon aura",
               "description": "Ton dernier score synchronisé.",
               "ios": {
-                "supportedFamilies": ["systemSmall"],
+                "supportedFamilies": [
+                  "systemSmall"
+                ],
                 "initialLayout": "./ScoreWidget.tsx"
               }
             }
@@ -74,6 +76,29 @@
         ]
       ]
     ],
-    "icon": "./assets/Ice.png"
+    "icon": "./assets/Ice.png",
+    "extra": {
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "ExpoWidgetsTarget",
+                  "bundleIdentifier": "com.jsauron.aura.ExpoWidgetsTarget",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.jsauron.aura"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "4311be9f-5a60-4592-8d91-2a53c23ce4b3"
+      }
+    },
+    "owner": "jsauron"
   }
 }
