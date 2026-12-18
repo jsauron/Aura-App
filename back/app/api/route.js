@@ -1,3 +1,4 @@
+import { feedSchema, readFeed, interact, publish } from "./feed.js";
 import { friendHistory } from "./history.js";
 import { createClient } from "@libsql/client";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -7,6 +8,7 @@ import sharp from "sharp";
 
 export const runtime = "nodejs";
 const SCHEMA = [
+  ...feedSchema,
   "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE, salt TEXT, hash BLOB, face TEXT, score INTEGER DEFAULT 100)",
   "CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid INTEGER, expires INTEGER, push TEXT UNIQUE)",
   "CREATE TABLE IF NOT EXISTS links(sender INTEGER, recipient INTEGER, accepted INTEGER DEFAULT 0)",
@@ -173,6 +175,7 @@ async function state(id) {
   };
   return {
     me,
+    feed: await readFeed(all, id),
     friends,
     events,
     sent,
@@ -185,6 +188,14 @@ async function state(id) {
 // Unicode sequences include flags, skin tones and joined characters.
 const singleEmoji = new RegExp("^(?:\\p{RGI_Emoji})$", "v");
 
+function validateEmoji(emoji) {
+  check(
+    typeof emoji === "string" &&
+      emoji.length <= 64 &&
+      (singleEmoji.test(emoji) || singleEmoji.test(emoji + "\uFE0F")),
+    "Choisis un seul emoji, sans texte.",
+  );
+}
 async function social(b, id, target, actor) {
   const { action, ref, delta, emoji } = b;
   check(
@@ -224,7 +235,11 @@ async function social(b, id, target, actor) {
   if (action === "challenge") {
     const title = typeof b.reason === "string" && b.reason.trim();
     check(
-      title && title.length <= 140 && [5, 20, 50].includes(delta),
+      title &&
+        title.length <= 140 &&
+        Number.isInteger(delta) &&
+        delta >= 1 &&
+        delta <= 100,
       "Indique un défi et sa récompense",
     );
     await run(
@@ -234,6 +249,7 @@ async function social(b, id, target, actor) {
       title,
       delta,
     );
+    await publish({ one, run }, id, target, "challenge", title, delta);
     return ["🏆 Défi de @" + actor + " · +" + delta, title];
   }
   check(Number.isSafeInteger(ref), "Référence invalide");
@@ -251,7 +267,16 @@ async function social(b, id, target, actor) {
         ? ["won", "failed"]
         : [];
     check(allowed.includes(b.status), "Étape indisponible", 403);
-    if (b.status === "won") await award(q.points, "🏆 " + q.title);
+    if (b.status === "won")
+      await publish(
+        { one, run },
+        id,
+        target,
+        "won",
+        q.title,
+        q.points,
+        await award(q.points, "🏆 " + q.title),
+      );
     await run("UPDATE quests SET status=? WHERE id=?", b.status, ref);
     return [
       {
@@ -289,6 +314,15 @@ async function social(b, id, target, actor) {
         "Justifie la hausse en 140 caractères maximum.",
       );
       const adjustment = await award(-b.increase, reason);
+      await publish(
+        { one, run },
+        id,
+        target,
+        "increased",
+        "Retrait porté à −" + total + " · " + reason,
+        -b.increase,
+        adjustment,
+      );
       await run(
         "INSERT INTO increases(original,adjustment) VALUES(?,?)",
         ref,
@@ -301,7 +335,16 @@ async function social(b, id, target, actor) {
       ];
     }
     check(typeof b.refund === "boolean", "Décision invalide");
-    if (b.refund) await award(-e.delta, "↩ " + e.reason);
+    const refundId = b.refund ? await award(-e.delta, "↩ " + e.reason) : null;
+    await publish(
+      { one, run },
+      id,
+      target,
+      b.refund ? "returned" : "kept",
+      "Retrait initial de " + -e.delta + " points",
+      b.refund ? -e.delta : null,
+      refundId,
+    );
     await run(
       "UPDATE feedback SET decision=? WHERE eid=?",
       b.refund ? "returned" : "kept",
@@ -311,11 +354,12 @@ async function social(b, id, target, actor) {
   }
   check(e?.target === id && e.actor === target, "Action interdite", 403);
   if (action === "react") {
-    check(
-      typeof emoji === "string" &&
-        emoji.length <= 64 &&
-        (singleEmoji.test(emoji) || singleEmoji.test(emoji + "\uFE0F")),
-      "Choisis un seul emoji, sans texte.",
+    validateEmoji(emoji);
+    await run(
+      "INSERT OR REPLACE INTO reactions(post,uid,emoji) SELECT id,?,? FROM posts WHERE eid=?",
+      id,
+      emoji,
+      ref,
     );
     await run(
       "INSERT INTO feedback(eid,emoji) VALUES(?,?) ON CONFLICT(eid) DO UPDATE SET emoji=excluded.emoji",
@@ -342,6 +386,7 @@ async function social(b, id, target, actor) {
     ref,
     appealReason,
   );
+  await publish({ one, run }, id, target, "appeal", appealReason, e.delta);
   return ["@" + actor + " conteste le retrait", appealReason];
 }
 async function notify(id, title, body) {
@@ -429,6 +474,10 @@ export async function POST(req) {
       )
     )?.uid;
     check(id, "Reconnecte-toi", 401);
+    if (action === "comment" || action === "feedReact") {
+      await withTx(() => interact({ one, run, check }, id, b, validateEmoji));
+      return json(await state(id));
+    }
     if (action === "friendHistory") {
       const history = await friendHistory(all, id, name);
       check(history, "Historique réservé aux amis", 403);
@@ -530,13 +579,22 @@ export async function POST(req) {
             ).changes,
             "Limite de la jauge atteinte. Choisis un autre montant.",
           );
-          await run(
+          const event = await run(
             "INSERT INTO events(actor,target,delta,reason,at) VALUES(?,?,?,?,?)",
             id,
             target,
             delta,
             reason,
             Date.now(),
+          );
+          await publish(
+            { one, run },
+            id,
+            target,
+            "change",
+            reason,
+            delta,
+            event.lastInsertRowid,
           );
         });
         await notify(

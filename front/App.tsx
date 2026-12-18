@@ -1,3 +1,5 @@
+import * as Haptics from "expo-haptics";
+import { Feed, Challenge, type Post } from "./Social";
 import {
   Halo,
   Graph,
@@ -68,6 +70,7 @@ type FriendHistory = {
   }[];
 };
 type State = Extra & {
+  feed?: Post[];
   me: Person;
   friends: Person[];
   events: {
@@ -181,9 +184,10 @@ function Gauge({ score, big = false }: { score: number; big?: boolean }) {
   );
 }
 export default function App() {
+  const session = useSession();
   return (
     <SafeAreaProvider>
-      <Home />
+      <Home key={session.data?.me.id ?? "guest"} session={session} />
     </SafeAreaProvider>
   );
 }
@@ -355,8 +359,12 @@ function useSession() {
     setMode,
   };
 }
-function Home() {
+function Home({ session }: { session: ReturnType<typeof useSession> }) {
   const system = useColorScheme();
+  const [activity, tab] = useState<"Feed" | "Moi" | "À traiter">("Feed");
+  const [manage, setManage] = useState(false);
+  const [challenge, setChallenge] = useState<number | null>(null);
+
   const [appeal, setAppeal] = useState<{ id: number; reason: string } | null>(
     null,
   );
@@ -394,7 +402,7 @@ function Home() {
     call,
     mode,
     setMode,
-  } = useSession();
+  } = session;
   const dark = (mode || system) === "dark";
   const ink = dark ? "#faf8ff" : "#211942",
     muted = dark ? "#c5bfde" : "#5f567d",
@@ -545,6 +553,30 @@ function Home() {
   const me = data?.me,
     friends = data?.friends.filter((f) => f.accepted) || [],
     target = friends.find((f) => f.id === selected);
+  const opponent = friends.find((f) => f.id === challenge);
+  const activeTab = activity === "Feed" && !data?.feed ? "Moi" : activity;
+  const pendingQuests =
+    data?.quests.filter((q) =>
+      q.player === me?.id
+        ? ["open", "accepted"].includes(q.status)
+        : q.status === "review",
+    ) ?? [];
+  const pending =
+    pendingQuests.length +
+    (data?.sent.filter((e) => e.decision === "pending").length ?? 0);
+  const socialProps = { call, ink, muted, accent, dark, busy };
+  function navigate(
+    index: number,
+    section: "Feed" | "Moi" | "À traiter" = "Feed",
+  ) {
+    setManage(false);
+    tab(section);
+    go(index);
+  }
+  function myHistory() {
+    void Haptics.selectionAsync().catch(() => {});
+    navigate(1, "Moi");
+  }
   const viewed = history && friends.find((f) => f.name === history.name);
   const reactingTo = data?.events.find((event) => event.id === reactionId);
   function closeReaction() {
@@ -595,6 +627,19 @@ function Home() {
       }
       style={{ flex: 1 }}
     >
+      {opponent && (
+        <Challenge
+          {...socialProps}
+          extended={!!data?.feed}
+          name={opponent.name}
+          close={() => setChallenge(null)}
+          done={() => {
+            setChallenge(null);
+            S(0);
+            navigate(1, data?.feed ? "Feed" : "Moi");
+          }}
+        />
+      )}
       {viewed && history && (
         <Modal
           visible
@@ -762,6 +807,7 @@ function Home() {
       <SafeAreaView style={{ flex: 1 }}>
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <ScrollView
+            key={page + "-" + activeTab + "-" + manage}
             refreshControl={
               me ? (
                 <RefreshControl
@@ -815,74 +861,49 @@ function Home() {
               )
             ) : page === 0 ? (
               <>
-                {glass(
-                  <View style={row}>
-                    <View style={{ flex: 1, gap: 10 }}>
-                      <View style={row}>
-                        <Halo score={me.score}>
-                          <Avatar face={me.face} />
-                        </Halo>
-                        {txt("@" + me.name, 15, muted)}
-                      </View>
-                      {txt(signed(me.score), 51, ink, true)}
-                      {txt("✦ " + level(me.score), 19, accent, true)}
-                      {txt(
-                        next === undefined
-                          ? "Niveau maximal"
-                          : next - me.score + " pts avant " + level(next),
-                        14,
-                        muted,
-                      )}
-                    </View>
-                    <View
-                      style={{ height: 184, justifyContent: "space-between" }}
-                    >
-                      {["+1k", "0", "−1k"].map((s) => (
-                        <Text key={s} style={{ color: muted, fontSize: 11 }}>
-                          {s}
-                        </Text>
-                      ))}
-                    </View>
-                    <Gauge score={me.score} big />
-                  </View>,
-                )}
-                {txt("Mon cercle", 24, ink, true)}
-                {field("Pseudo de ton ami", friend, B)}
-                {btn(
-                  "Envoyer une invitation",
-                  async () => {
-                    if (await call("invite", { name: friend })) B("");
-                  },
-                  true,
-                )}
-                <Scan onName={B} />
-                {data.friends
-                  .filter((f) => !f.accepted)
-                  .map((f) =>
-                    glass(
-                      <>
-                        {txt(
-                          "@" +
-                            f.name +
-                            (f.sender === me.id
-                              ? " · En attente"
-                              : " t’invite"),
-                        )}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    "Mon score " + me.score + " · Voir mon historique"
+                  }
+                  onPress={myHistory}
+                  style={({ pressed }) => ({
+                    transform: [{ scale: pressed ? 0.98 : 1 }],
+                  })}
+                >
+                  {glass(
+                    <View style={row}>
+                      <View style={{ flex: 1, gap: 10 }}>
                         <View style={row}>
-                          {f.sender !== me.id &&
-                            btn(
-                              "Accepter",
-                              () => call("accept", { name: f.name }),
-                              true,
-                            )}
-                          {btn(f.sender === me.id ? "Annuler" : "Refuser", () =>
-                            call("remove", { name: f.name }),
-                          )}
+                          <Halo score={me.score}>
+                            <Avatar face={me.face} />
+                          </Halo>
+                          {txt("@" + me.name, 15, muted)}
                         </View>
-                      </>,
-                      f.id,
-                    ),
+                        {txt(signed(me.score), 51, ink, true)}
+                        {txt("✦ " + level(me.score), 19, accent, true)}
+                        {txt(
+                          next === undefined
+                            ? "Niveau maximal"
+                            : next - me.score + " pts avant " + level(next),
+                          14,
+                          muted,
+                        )}
+                        {txt("Voir mon historique  ›", 14, accent, true)}
+                      </View>
+                      <View
+                        style={{ height: 184, justifyContent: "space-between" }}
+                      >
+                        {["+1k", "0", "−1k"].map((s) => (
+                          <Text key={s} style={{ color: muted, fontSize: 11 }}>
+                            {s}
+                          </Text>
+                        ))}
+                      </View>
+                      <Gauge score={me.score} big />
+                    </View>,
                   )}
+                </Pressable>
                 {txt("Classement", 23, ink, true)}
                 {board.map((f, i) =>
                   glass(
@@ -890,7 +911,8 @@ function Home() {
                       <Pressable
                         style={row}
                         onPress={() => {
-                          if (f.id !== me.id) {
+                          if (f.id === me.id) myHistory();
+                          else {
                             S(target === f ? 0 : f.id);
                             R("");
                             D(20);
@@ -914,15 +936,14 @@ function Home() {
                       </Pressable>
                       {target === f && (
                         <>
-                          {btn("Voir l’historique", () =>
-                            call("friendHistory", { name: f.name }),
-                          )}
                           <View style={{ ...row, flexWrap: "wrap" }}>
                             {[-50, -20, -5, 5, 20, 50].map((n) =>
                               btn(signed(n), () => D(n), delta === n),
                             )}
                           </View>
-                          {field("Motif ou défi à relever", reason, R)}
+                          {field("Justification", reason, R)}
+                          {data.feed &&
+                            txt("Visible par vos amis en commun.", 13, muted)}
                           {btn(
                             "Envoyer " + signed(delta) + " points",
                             async () => {
@@ -939,36 +960,9 @@ function Home() {
                             },
                             true,
                           )}
-                          {delta > 0 &&
-                            btn("Proposer ce défi · +" + delta, async () => {
-                              if (
-                                await call("challenge", {
-                                  name: f.name,
-                                  reason,
-                                  delta,
-                                })
-                              ) {
-                                R("");
-                                S(0);
-                                go(1);
-                              }
-                            })}
-                          {btn("Retirer du cercle", () =>
-                            Alert.alert(
-                              "Retirer @" + f.name + " ?",
-                              undefined,
-                              [
-                                { text: "Annuler" },
-                                {
-                                  text: "Retirer",
-                                  style: "destructive",
-                                  onPress: () => {
-                                    call("remove", { name: f.name });
-                                    S(0);
-                                  },
-                                },
-                              ],
-                            ),
+                          {btn("Proposer un défi", () => setChallenge(f.id))}
+                          {btn("Voir l’historique", () =>
+                            call("friendHistory", { name: f.name }),
                           )}
                         </>
                       )}
@@ -981,337 +975,474 @@ function Home() {
               <>
                 {txt("Activité", 30, ink, true)}
 
-                {data.quests.map((q) => {
-                  const player = q.player === me.id;
-                  const step = (title: string, status: string) =>
-                    btn(title, () =>
-                      call("quest", { ref: q.id, status, name: q.name }),
-                    );
-                  return glass(
-                    <>
-                      {txt(
-                        "🏆 +" + q.points + " · " + labels[q.status],
-                        18,
-                        accent,
-                        true,
-                      )}
-                      {txt(
-                        (player ? "De @" : "Pour @") + q.name + " · " + q.title,
-                      )}
-                      {player && q.status === "open" && (
-                        <>
-                          {step("Accepter", "accepted")}
-                          {step("Refuser", "declined")}
-                        </>
-                      )}
-                      {player &&
-                        q.status === "accepted" &&
-                        step("Défi relevé", "review")}
-                      {!player && q.status === "review" && (
-                        <>
-                          {step("Valider et récompenser", "won")}
-                          {step("Ne pas valider", "failed")}
-                        </>
-                      )}
-                    </>,
-                    -q.id,
-                  );
-                })}
-                {data.sent.map((e) =>
-                  glass(
-                    <>
-                      {txt(
-                        "@" +
-                          e.name +
-                          " · " +
-                          signed(e.delta) +
-                          " " +
-                          (e.emoji || ""),
-                        17,
-                        accent,
-                        true,
-                      )}
-                      {txt(e.reason)}
-                      {!!e.appealReason &&
-                        txt(
-                          "Motif de @" + e.name + " · " + e.appealReason,
-                          16,
-                          ink,
-                        )}
-                      {e.decision === "pending" ? (
-                        <>
-                          {txt("Retrait contesté")}
-                          {increase?.id === e.id ? (
-                            <>
-                              {txt(
-                                "Points supplémentaires à retirer (1 à " +
-                                  (100 + e.delta) +
-                                  ")",
-                                15,
-                              )}
-                              <TextInput
-                                autoFocus
-                                keyboardType="number-pad"
-                                accessibilityLabel="Points supplémentaires à retirer"
-                                value={increase.amount}
-                                onChangeText={(amount) =>
-                                  setIncrease({
-                                    ...increase,
-                                    amount: amount.replace(/[^0-9]/g, ""),
-                                  })
-                                }
-                                maxLength={2}
-                                placeholder="Montant"
-                                placeholderTextColor={muted}
-                                style={{
-                                  padding: 15,
-                                  borderRadius: 18,
-                                  backgroundColor: "#9386bf21",
-                                  fontSize: 16,
-                                  color: ink,
-                                }}
-                              />
-                              {field(
-                                "Justifie la hausse",
-                                increase.reason,
-                                (reason) =>
-                                  setIncrease({ ...increase, reason }),
-                              )}
-                              {Number(increase.amount) > 0 &&
-                              Number(increase.amount) <= 100 + e.delta ? (
-                                <>
-                                  {txt(
-                                    "Retrait total · " +
-                                      e.delta +
-                                      " → " +
-                                      (e.delta - Number(increase.amount)) +
-                                      " points",
-                                    16,
-                                    ink,
-                                    true,
-                                  )}
-                                  {!!increase.reason.trim() &&
-                                    btn(
-                                      "Confirmer le retrait supplémentaire",
-                                      async () => {
-                                        if (
-                                          await call("decide", {
-                                            ref: e.id,
-                                            name: e.name,
-                                            increase: Number(increase.amount),
-                                            reason: increase.reason.trim(),
-                                          })
-                                        )
-                                          setIncrease(null);
-                                      },
-                                      true,
-                                    )}
-                                </>
-                              ) : (
-                                !!increase.amount &&
-                                txt(
-                                  "Choisis entre 1 et " +
-                                    (100 + e.delta) +
-                                    " points.",
-                                  14,
-                                  muted,
-                                )
-                              )}
-                              {btn("Annuler", () => setIncrease(null))}
-                            </>
-                          ) : (
-                            <>
-                              {btn(
-                                "Annuler le retrait · +" + -e.delta,
-                                () =>
-                                  call("decide", {
-                                    ref: e.id,
-                                    name: e.name,
-                                    refund: true,
-                                  }),
-                                true,
-                              )}
-                              {btn("Maintenir le retrait · " + e.delta, () =>
-                                call("decide", {
-                                  ref: e.id,
-                                  name: e.name,
-                                  refund: false,
-                                }),
-                              )}
-                              {e.delta > -100 &&
-                                btn("Augmenter le retrait", () =>
-                                  setIncrease({
-                                    id: e.id,
-                                    amount: "",
-                                    reason: "",
-                                  }),
-                                )}
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        e.decision &&
-                        txt(
-                          e.extraDelta
-                            ? "Retrait porté à " +
-                                (e.delta + e.extraDelta) +
-                                " points · " +
-                                e.extraReason
-                            : labels[e.decision],
-                        )
-                      )}
-                    </>,
-                    e.id,
-                  ),
-                )}
-                {txt("Mon historique", 22, ink, true)}
-                {!data.events.length &&
+                <View style={{ ...row, flexWrap: "wrap", gap: 6 }}>
+                  {(["Feed", "Moi", "À traiter"] as const).map((t) =>
+                    btn(
+                      t === "À traiter" && pending
+                        ? t + " (" + pending + ")"
+                        : t,
+                      () => navigate(1, t),
+                      activeTab === t,
+                    ),
+                  )}
+                </View>
+                {!data.feed &&
+                  activity === "Feed" &&
                   txt(
-                    "Les points reçus et leurs justifications apparaîtront ici.",
-                    16,
+                    "Le feed sera disponible après la mise à jour du serveur. En attendant, voici ton historique.",
+                    14,
                     muted,
                   )}
-                {data.events.map((e) =>
-                  glass(
-                    <>
-                      <View style={row}>
-                        {txt(
-                          signed(e.delta),
-                          23,
-                          e.delta > 0 ? accent : dark ? "#ff8e99" : "#b51c40",
-                          true,
-                        )}
-                        {txt("@" + e.name)}
-                      </View>
-                      {txt(e.reason)}
-                      <View style={{ ...row, gap: 5, flexWrap: "wrap" }}>
-                        {quickReactions.map((emoji) =>
-                          btn(
-                            emoji,
-                            () =>
-                              call("react", { name: e.name, ref: e.id, emoji }),
-                            emoji === e.emoji,
-                          ),
-                        )}
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={
-                            e.emoji && !quickReactions.includes(e.emoji)
-                              ? "Changer ma réaction " + e.emoji
-                              : "Choisir un autre emoji"
-                          }
-                          disabled={busy}
-                          onPress={() => {
-                            setDraftEmoji("");
-                            setReactionId(e.id);
-                          }}
-                          style={({ pressed }) => ({
-                            width: 44,
-                            height: 44,
-                            opacity: pressed ? 0.55 : 1,
-                            borderRadius: 22,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            backgroundColor: "#9485cf26",
-                            borderWidth: 1,
-                            borderColor: accent,
-                          })}
-                        >
-                          <View
+                {activeTab === "Feed" ? (
+                  data.feed && (
+                    <Feed
+                      key={me.id}
+                      {...socialProps}
+                      posts={data.feed}
+                      me={me.name}
+                      person={(id, name) => {
+                        const user = board.find((f) => f.id === id);
+                        return (
+                          <Pressable
                             style={{
-                              width: 18,
-                              height: 2,
-                              borderRadius: 1,
-                              backgroundColor: accent,
+                              ...row,
+                              gap: 6,
+                              minHeight: 40,
+                              maxWidth: "100%",
                             }}
-                          />
-                          <View
-                            style={{
-                              position: "absolute",
-                              width: 2,
-                              height: 18,
-                              borderRadius: 1,
-                              backgroundColor: accent,
-                            }}
-                          />
-                        </Pressable>
-                      </View>
-                      {e.emoji &&
-                        !quickReactions.includes(e.emoji) &&
-                        txt("Ma réaction " + e.emoji, 16, ink)}
-                      {!!e.appealReason &&
-                        txt("Ma contestation · " + e.appealReason, 16, ink)}
-                      {e.decision
-                        ? txt(
-                            e.extraDelta
-                              ? "Retrait porté à " +
-                                  (e.delta + e.extraDelta) +
-                                  " points"
-                              : labels[e.decision],
-                            14,
-                            accent,
-                          )
-                        : e.adjustmentFor
-                          ? txt("Supplément après contestation", 14, accent)
-                          : e.delta < 0 &&
-                            (appeal?.id === e.id ? (
-                              <>
+                            disabled={!user}
+                            onPress={() =>
+                              id === me.id
+                                ? myHistory()
+                                : call("friendHistory", { name })
+                            }
+                          >
+                            {user && (
+                              <Halo score={user.score}>
+                                <Avatar face={user.face} size={28} />
+                              </Halo>
+                            )}
+                            <Text
+                              numberOfLines={1}
+                              style={{
+                                color: ink,
+                                fontWeight: "600",
+                                flexShrink: 1,
+                              }}
+                            >
+                              {id === me.id ? "Moi" : "@" + name}
+                            </Text>
+                          </Pressable>
+                        );
+                      }}
+                    />
+                  )
+                ) : (
+                  <>
+                    {activeTab === "À traiter" &&
+                      !pending &&
+                      txt("Aucune demande en attente.", 16, muted)}
+                    {activeTab === "Moi" && (
+                      <>
+                        {txt("Mon historique", 22, ink, true)}
+                        {!data.events.length &&
+                          txt(
+                            "Les points reçus et leurs justifications apparaîtront ici.",
+                            16,
+                            muted,
+                          )}
+                        {data.events.map((e) =>
+                          glass(
+                            <>
+                              <View style={row}>
                                 {txt(
-                                  "Raison de la contestation",
-                                  16,
-                                  ink,
+                                  signed(e.delta),
+                                  23,
+                                  e.delta > 0
+                                    ? accent
+                                    : dark
+                                      ? "#ff8e99"
+                                      : "#b51c40",
                                   true,
                                 )}
-                                <TextInput
-                                  autoFocus
-                                  multiline
-                                  maxLength={280}
-                                  editable={!busy}
-                                  accessibilityLabel="Raison de la contestation"
-                                  placeholder="Pourquoi contestes-tu ce retrait ?"
-                                  placeholderTextColor={muted}
-                                  value={appeal.reason}
-                                  onChangeText={(reason) =>
-                                    setAppeal({ id: e.id, reason })
-                                  }
-                                  style={{
-                                    minHeight: 88,
-                                    maxHeight: 140,
-                                    textAlignVertical: "top",
-                                    padding: 12,
-                                    fontSize: 16,
-                                    color: ink,
-                                    backgroundColor: "#9485cf26",
-                                    borderRadius: 16,
-                                  }}
-                                />
-                                {txt(appeal.reason.length + "/280", 13, muted)}
-                                {!!appeal.reason.trim() &&
+                                {txt("@" + e.name)}
+                              </View>
+                              {txt(e.reason)}
+                              <View
+                                style={{ ...row, gap: 5, flexWrap: "wrap" }}
+                              >
+                                {quickReactions.map((emoji) =>
                                   btn(
-                                    "Envoyer la contestation",
-                                    async () => {
-                                      if (
-                                        await call("appeal", {
-                                          name: e.name,
-                                          ref: e.id,
-                                          appealReason: appeal.reason.trim(),
-                                        })
+                                    emoji,
+                                    () =>
+                                      call("react", {
+                                        name: e.name,
+                                        ref: e.id,
+                                        emoji,
+                                      }),
+                                    emoji === e.emoji,
+                                  ),
+                                )}
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={
+                                    e.emoji && !quickReactions.includes(e.emoji)
+                                      ? "Changer ma réaction " + e.emoji
+                                      : "Choisir un autre emoji"
+                                  }
+                                  disabled={busy}
+                                  onPress={() => {
+                                    setDraftEmoji("");
+                                    setReactionId(e.id);
+                                  }}
+                                  style={({ pressed }) => ({
+                                    width: 44,
+                                    height: 44,
+                                    opacity: pressed ? 0.55 : 1,
+                                    borderRadius: 22,
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    backgroundColor: "#9485cf26",
+                                    borderWidth: 1,
+                                    borderColor: accent,
+                                  })}
+                                >
+                                  <View
+                                    style={{
+                                      width: 18,
+                                      height: 2,
+                                      borderRadius: 1,
+                                      backgroundColor: accent,
+                                    }}
+                                  />
+                                  <View
+                                    style={{
+                                      position: "absolute",
+                                      width: 2,
+                                      height: 18,
+                                      borderRadius: 1,
+                                      backgroundColor: accent,
+                                    }}
+                                  />
+                                </Pressable>
+                              </View>
+                              {e.emoji &&
+                                !quickReactions.includes(e.emoji) &&
+                                txt("Ma réaction " + e.emoji, 16, ink)}
+                              {!!e.appealReason &&
+                                txt(
+                                  "Ma contestation · " + e.appealReason,
+                                  16,
+                                  ink,
+                                )}
+                              {e.decision
+                                ? txt(
+                                    e.extraDelta
+                                      ? "Retrait porté à " +
+                                          (e.delta + e.extraDelta) +
+                                          " points"
+                                      : labels[e.decision],
+                                    14,
+                                    accent,
+                                  )
+                                : e.adjustmentFor
+                                  ? txt(
+                                      "Supplément après contestation",
+                                      14,
+                                      accent,
+                                    )
+                                  : e.delta < 0 &&
+                                    (appeal?.id === e.id ? (
+                                      <>
+                                        {txt(
+                                          "Raison de la contestation",
+                                          16,
+                                          ink,
+                                          true,
+                                        )}
+                                        {data.feed &&
+                                          txt(
+                                            "Motif visible par vos amis en commun.",
+                                            13,
+                                            muted,
+                                          )}
+                                        <TextInput
+                                          autoFocus
+                                          multiline
+                                          maxLength={280}
+                                          editable={!busy}
+                                          accessibilityLabel="Raison de la contestation"
+                                          placeholder="Pourquoi contestes-tu ce retrait ?"
+                                          placeholderTextColor={muted}
+                                          value={appeal.reason}
+                                          onChangeText={(reason) =>
+                                            setAppeal({ id: e.id, reason })
+                                          }
+                                          style={{
+                                            minHeight: 88,
+                                            maxHeight: 140,
+                                            textAlignVertical: "top",
+                                            padding: 12,
+                                            fontSize: 16,
+                                            color: ink,
+                                            backgroundColor: "#9485cf26",
+                                            borderRadius: 16,
+                                          }}
+                                        />
+                                        {txt(
+                                          appeal.reason.length + "/280",
+                                          13,
+                                          muted,
+                                        )}
+                                        {!!appeal.reason.trim() &&
+                                          btn(
+                                            "Envoyer la contestation",
+                                            async () => {
+                                              if (
+                                                await call("appeal", {
+                                                  name: e.name,
+                                                  ref: e.id,
+                                                  appealReason:
+                                                    appeal.reason.trim(),
+                                                })
+                                              )
+                                                setAppeal(null);
+                                            },
+                                            true,
+                                          )}
+                                        {btn("Annuler", () => setAppeal(null))}
+                                      </>
+                                    ) : (
+                                      btn("Contester", () =>
+                                        setAppeal({ id: e.id, reason: "" }),
                                       )
-                                        setAppeal(null);
-                                    },
-                                    true,
-                                  )}
-                                {btn("Annuler", () => setAppeal(null))}
+                                    ))}
+                              {txt(
+                                new Date(e.at).toLocaleString("fr-FR"),
+                                13,
+                                muted,
+                              )}
+                            </>,
+                            e.id,
+                          ),
+                        )}
+
+                        {!!data.quests.length &&
+                          txt("Mes défis", 21, ink, true)}
+                      </>
+                    )}
+                    {(activeTab === "À traiter"
+                      ? pendingQuests
+                      : data.quests
+                    ).map((q) => {
+                      const player = q.player === me.id;
+                      const step = (title: string, status: string) =>
+                        btn(title, () =>
+                          call("quest", { ref: q.id, status, name: q.name }),
+                        );
+                      return glass(
+                        <>
+                          {txt(
+                            "🏆 +" + q.points + " · " + labels[q.status],
+                            18,
+                            accent,
+                            true,
+                          )}
+                          {txt(
+                            (player ? "De @" : "Pour @") +
+                              q.name +
+                              " · " +
+                              q.title,
+                          )}
+                          {player && q.status === "open" && (
+                            <>
+                              {step("Accepter", "accepted")}
+                              {step("Refuser", "declined")}
+                            </>
+                          )}
+                          {player &&
+                            q.status === "accepted" &&
+                            step("Défi relevé", "review")}
+                          {!player && q.status === "review" && (
+                            <>
+                              {step("Valider et récompenser", "won")}
+                              {step("Ne pas valider", "failed")}
+                            </>
+                          )}
+                        </>,
+                        -q.id,
+                      );
+                    })}
+
+                    {activeTab === "Moi" &&
+                      data.sent.some((e) => e.decision !== "pending") &&
+                      txt("Retours sur mes envois", 21, ink, true)}
+                    {data.sent
+                      .filter((e) =>
+                        activeTab === "À traiter"
+                          ? e.decision === "pending"
+                          : e.decision !== "pending",
+                      )
+                      .map((e) =>
+                        glass(
+                          <>
+                            {txt(
+                              "@" +
+                                e.name +
+                                " · " +
+                                signed(e.delta) +
+                                " " +
+                                (e.emoji || ""),
+                              17,
+                              accent,
+                              true,
+                            )}
+                            {txt(e.reason)}
+                            {!!e.appealReason &&
+                              txt(
+                                "Motif de @" + e.name + " · " + e.appealReason,
+                                16,
+                                ink,
+                              )}
+                            {e.decision === "pending" ? (
+                              <>
+                                {txt("Retrait contesté")}
+                                {increase?.id === e.id ? (
+                                  <>
+                                    {txt(
+                                      "Points supplémentaires à retirer (1 à " +
+                                        (100 + e.delta) +
+                                        ")",
+                                      15,
+                                    )}
+                                    <TextInput
+                                      autoFocus
+                                      keyboardType="number-pad"
+                                      accessibilityLabel="Points supplémentaires à retirer"
+                                      value={increase.amount}
+                                      onChangeText={(amount) =>
+                                        setIncrease({
+                                          ...increase,
+                                          amount: amount.replace(/[^0-9]/g, ""),
+                                        })
+                                      }
+                                      maxLength={2}
+                                      placeholder="Montant"
+                                      placeholderTextColor={muted}
+                                      style={{
+                                        padding: 15,
+                                        borderRadius: 18,
+                                        backgroundColor: "#9386bf21",
+                                        fontSize: 16,
+                                        color: ink,
+                                      }}
+                                    />
+                                    {data.feed &&
+                                      txt(
+                                        "Motif visible par vos amis en commun.",
+                                        13,
+                                        muted,
+                                      )}
+                                    {field(
+                                      "Justifie la hausse",
+                                      increase.reason,
+                                      (reason) =>
+                                        setIncrease({ ...increase, reason }),
+                                    )}
+                                    {Number(increase.amount) > 0 &&
+                                    Number(increase.amount) <= 100 + e.delta ? (
+                                      <>
+                                        {txt(
+                                          "Retrait total · " +
+                                            e.delta +
+                                            " → " +
+                                            (e.delta -
+                                              Number(increase.amount)) +
+                                            " points",
+                                          16,
+                                          ink,
+                                          true,
+                                        )}
+                                        {!!increase.reason.trim() &&
+                                          btn(
+                                            "Confirmer le retrait supplémentaire",
+                                            async () => {
+                                              if (
+                                                await call("decide", {
+                                                  ref: e.id,
+                                                  name: e.name,
+                                                  increase: Number(
+                                                    increase.amount,
+                                                  ),
+                                                  reason:
+                                                    increase.reason.trim(),
+                                                })
+                                              )
+                                                setIncrease(null);
+                                            },
+                                            true,
+                                          )}
+                                      </>
+                                    ) : (
+                                      !!increase.amount &&
+                                      txt(
+                                        "Choisis entre 1 et " +
+                                          (100 + e.delta) +
+                                          " points.",
+                                        14,
+                                        muted,
+                                      )
+                                    )}
+                                    {btn("Annuler", () => setIncrease(null))}
+                                  </>
+                                ) : (
+                                  <>
+                                    {btn(
+                                      "Annuler le retrait · +" + -e.delta,
+                                      () =>
+                                        call("decide", {
+                                          ref: e.id,
+                                          name: e.name,
+                                          refund: true,
+                                        }),
+                                      true,
+                                    )}
+                                    {btn(
+                                      "Maintenir le retrait · " + e.delta,
+                                      () =>
+                                        call("decide", {
+                                          ref: e.id,
+                                          name: e.name,
+                                          refund: false,
+                                        }),
+                                    )}
+                                    {e.delta > -100 &&
+                                      btn("Augmenter le retrait", () =>
+                                        setIncrease({
+                                          id: e.id,
+                                          amount: "",
+                                          reason: "",
+                                        }),
+                                      )}
+                                  </>
+                                )}
                               </>
                             ) : (
-                              btn("Contester", () =>
-                                setAppeal({ id: e.id, reason: "" }),
+                              e.decision &&
+                              txt(
+                                e.extraDelta
+                                  ? "Retrait porté à " +
+                                      (e.delta + e.extraDelta) +
+                                      " points · " +
+                                      e.extraReason
+                                  : labels[e.decision],
                               )
-                            ))}
-                      {txt(new Date(e.at).toLocaleString("fr-FR"), 13, muted)}
-                    </>,
-                    e.id,
-                  ),
+                            )}
+                          </>,
+                          e.id,
+                        ),
+                      )}
+                  </>
                 )}
               </>
             ) : page === 2 ? (
@@ -1382,6 +1513,75 @@ function Home() {
                 )}
                 <Recap name={me.name} months={data.months} />
               </>
+            ) : manage ? (
+              <>
+                {btn("‹ Profil", () => navigate(3))}
+                {txt("Gérer mon cercle", 24, ink, true)}
+                {field("Pseudo de ton ami", friend, B)}
+                {btn(
+                  "Envoyer une invitation",
+                  async () => {
+                    if (await call("invite", { name: friend })) B("");
+                  },
+                  true,
+                )}
+                <Scan onName={B} />
+                {data.friends
+                  .filter((f) => !f.accepted)
+                  .map((f) =>
+                    glass(
+                      <>
+                        {txt(
+                          "@" +
+                            f.name +
+                            (f.sender === me.id
+                              ? " · En attente"
+                              : " t’invite"),
+                        )}
+                        <View style={row}>
+                          {f.sender !== me.id &&
+                            btn(
+                              "Accepter",
+                              () => call("accept", { name: f.name }),
+                              true,
+                            )}
+                          {btn(f.sender === me.id ? "Annuler" : "Refuser", () =>
+                            call("remove", { name: f.name }),
+                          )}
+                        </View>
+                      </>,
+                      f.id,
+                    ),
+                  )}
+
+                {txt("Mes amis · " + friends.length, 20, ink, true)}
+                {friends.map((f) =>
+                  glass(
+                    <>
+                      <View style={row}>
+                        <Avatar face={f.face} size={40} />
+                        {txt("@" + f.name, 16, ink, true)}
+                      </View>
+                      {btn("Retirer du cercle", () =>
+                        Alert.alert("Retirer @" + f.name + " ?", undefined, [
+                          { text: "Annuler" },
+                          {
+                            text: "Retirer",
+                            style: "destructive",
+                            onPress: () => {
+                              call("remove", { name: f.name });
+                              S(0);
+                            },
+                          },
+                        ]),
+                      )}
+                    </>,
+                    f.id,
+                  ),
+                )}
+                {txt("Mon QR ami", 18, ink, true)}
+                <Code name={me.name} />
+              </>
             ) : (
               glass(
                 <>
@@ -1393,8 +1593,17 @@ function Home() {
                   {btn("Appliquer l’icône · " + level(me.score), () =>
                     icon(me.score),
                   )}
-                  {txt("Mon QR ami", 18, ink, true)}
-                  <Code name={me.name} />
+                  {btn(
+                    "Gérer mon cercle  ›" +
+                      (data.friends.some(
+                        (f) => !f.accepted && f.sender !== me.id,
+                      )
+                        ? " 🔵"
+                        : ""),
+                    () => {
+                      setManage(true);
+                    },
+                  )}
                   {btn("Activer les notifications", push, true)}
                   {btn("Se déconnecter", () => call("logout"))}
                 </>,
@@ -1410,7 +1619,7 @@ function Home() {
               }}
             >
               {["Cercle", "Activité", "Bilan", "Profil"].map((s, i) =>
-                btn(s, () => go(i), page === i),
+                btn(s, () => navigate(i), page === i),
               )}
             </View>
           )}

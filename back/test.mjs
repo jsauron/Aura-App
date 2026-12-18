@@ -210,3 +210,70 @@ test("Hausse du retrait une seule fois, dans les limites du score", async () => 
   await call("decide", a, { ...decision, ref: last });
   assert.equal((await call("state", b)).me.score, -1000);
 });
+
+test("Feed commun, réactions, commentaires, défis et retrait des accès", async () => {
+  const register = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🐸" }))
+      .token;
+  const a = await register("anna"),
+    b = await register("bruno"),
+    c = await register("clara");
+  const link = async (token, name, other, from) => {
+    await call("invite", token, { name });
+    await call("accept", other, { name: from });
+  };
+  await link(a, "bruno", b, "anna");
+  await link(c, "anna", a, "clara");
+  const event = await call("change", a, {
+    name: "bruno",
+    reason: "Retard",
+    delta: -100,
+  });
+  const ref = event.feed[0].id;
+  assert.deepEqual(event.feed[0].milestones, ["✦ Neutre"]);
+  assert.equal((await call("state", c)).feed.length, 0);
+  await call("comment", c, { ref, body: "Non" }, 403);
+  await call("invite", c, { name: "bruno" });
+  await call("feedReact", c, { ref, emoji: "😂" }, 403);
+  await call("accept", b, { name: "clara" });
+  await call("comment", c, { ref, body: " " }, 400);
+  await call("comment", c, { ref, body: "x".repeat(281) }, 400);
+  await call("comment", c, { ref, body: " Bravo ! " });
+  await call("feedReact", c, { ref, emoji: "😂" });
+  await call("feedReact", c, { ref, emoji: "❤️" });
+  const eid = (await call("state", b)).events[0].id;
+  await call("react", b, { name: "anna", ref: eid, emoji: "❤️" });
+  const post = (await call("state", a)).feed[0];
+  assert.equal(post.comments[0].body, "Bravo !");
+  assert.equal(post.comments[0].name, "clara");
+  assert.deepEqual(
+    post.reactions.map((r) => r.emoji),
+    ["❤️", "❤️"],
+  );
+  assert.equal(
+    (await call("feedReact", b, { ref, emoji: "😡" })).events[0].emoji,
+    "😡",
+  );
+  await call("appeal", b, { name: "anna", ref: eid, appealReason: "Métro" });
+  await call("decide", a, { name: "bruno", ref: eid, refund: true });
+  for (const delta of [0, 1.5, 101])
+    await call("challenge", a, { name: "bruno", delta, reason: "Course" }, 400);
+  const q = await call("challenge", a, {
+    name: "bruno",
+    delta: 37,
+    reason: "Course",
+  });
+  for (const status of ["accepted", "review"])
+    await call("quest", b, { name: "anna", ref: q.quests[0].id, status });
+  await call("quest", a, { name: "bruno", ref: q.quests[0].id, status: "won" });
+  const feed = (await call("state", c)).feed;
+  assert.deepEqual(
+    feed.map((p) => p.kind),
+    ["won", "challenge", "returned", "appeal", "change"],
+  );
+  assert.equal(feed[0].amount, 37);
+  await call("remove", a, { name: "clara" });
+  assert.deepEqual((await call("state", c)).feed, []);
+  await call("comment", c, { ref, body: "Non" }, 403);
+  await call("feedReact", c, { ref, emoji: "😂" }, 403);
+});

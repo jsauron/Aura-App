@@ -26,7 +26,7 @@ Pour le serveur local, créer `front/.env` avec `EXPO_PUBLIC_API_URL=http://IP_D
 
 ## Parcours
 
-Créer deux pseudos, envoyer une invitation depuis Cercle et l’accepter depuis l’autre compte. Toucher la ligne d’un ami dans le classement, choisir ±5, ±20 ou ±50 et expliquer pourquoi. Le destinataire voit ses 100 dernières variations dans Activité. Actualisation au premier plan toutes les 12 secondes ou en tirant vers le bas.
+Créer deux pseudos, envoyer une invitation depuis Profil → Gérer mon cercle et l’accepter depuis l’autre compte. Toucher la ligne d’un ami dans le classement, choisir ±5, ±20 ou ±50 et expliquer pourquoi. Le destinataire voit ses 100 dernières variations dans Activité. Actualisation au premier plan toutes les 12 secondes ou en tirant vers le bas.
 
 Départ à 100. Le trait central indique zéro. Les jauges évoluent entre −1 000 et +1 000. Les niveaux positifs changent à 1, 250, 500, 750 et 1 000. Le mode suit le système jusqu’au premier choix manuel. Profil permet de changer de photo ou d’avatar et d’activer les notifications.
 
@@ -85,3 +85,21 @@ npx eas-cli@latest update --platform ios --channel production --environment prod
 Le push Git seul ne publie rien sur EAS Update. L’application vérifie les mises à jour au lancement, les télécharge en arrière-plan et les applique au démarrage suivant. Vérifier le canal et la version de runtime dans le tableau de bord Expo. Les builds 1 et 2 ne prennent pas en charge ce mécanisme.
 
 Si l’empreinte native change (module natif, configuration iOS, SDK), distribuer un nouveau build TestFlight avec `npx eas-cli@latest build --platform ios --profile production --auto-submit`. Les modifications du serveur nécessitent toujours un déploiement séparé. L’URL de production par défaut dans App.tsx doit rester cohérente avec eas.json et l’environnement EAS production.
+
+
+### Feed du cercle
+
+Déployer le serveur depuis le dossier `back` du projet déjà lié à `hassenes-projects/aura-api`. Depuis la racine du dépôt sur le poste autorisé, après avoir enregistré les éventuels changements locaux :
+
+```sh
+git switch main
+git pull --ff-only origin main
+cd back
+npm ci
+npm test
+vercel deploy --prod
+```
+
+Les tables posts, reactions et comments sont créées automatiquement. Aucun import de secrets ni reprise des justifications historiques. Les nouvelles activités sont visibles par leurs participants et leurs amis communs actuels. Les réactions et commentaires sont partagés avec les lecteurs de la carte. L’API renvoie les 50 dernières publications accessibles et jusqu’à 50 commentaires récents par carte. Les badges et changements de titre accompagnent la variation de score correspondante. Pour tester, utiliser trois comptes amis entre eux puis retirer un lien et vérifier la disparition des cartes entre tiers.
+
+Le client du build 3 mis à jour détecte la présence de feed dans la réponse du serveur. En attendant le déploiement du backend, il conserve l’historique personnel et les récompenses de 5, 20 et 50 points.
