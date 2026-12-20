@@ -19,7 +19,7 @@ export function iconFor(score: number) {
               : "Sun";
 }
 let switching = false;
-export async function applyIcon(score: number) {
+async function applyIcon(score: number) {
   if (!native) throw new Error("iOS requis");
   if (switching) return;
   switching = true;
@@ -34,14 +34,19 @@ export async function applyIcon(score: number) {
 }
 export function useAuraIcon(id: number | undefined, score: number | undefined) {
   const key = id ? "aura.autoIcon." + id : null;
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [preference, setPreference] = useState<{
+    key: string;
+    enabled: boolean;
+  }>();
+  const enabled = preference?.key === key ? preference.enabled : null;
   const [error, setError] = useState(false);
   useEffect(() => {
+    setError(false);
     if (!native || !key) return;
     let live = true;
     Secure.getItemAsync(key)
       .then((value) => {
-        if (live) setEnabled(value === "on");
+        if (live) setPreference({ key, enabled: value !== "off" });
       })
       .catch(() => {
         if (live) setError(true);
@@ -77,7 +82,7 @@ export function useAuraIcon(id: number | undefined, score: number | undefined) {
     try {
       await Secure.setItemAsync(key, on ? "on" : "off");
       setError(false);
-      setEnabled(on);
+      setPreference({ key, enabled: on });
     } catch {
       Alert.alert("Impossible d’enregistrer ce réglage.");
     }
@@ -98,7 +103,7 @@ export function IconControl({
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <Text style={{ flex: 1, color: ink, fontSize: 16, fontWeight: "600" }}>
-          Adapter l’icône à mon aura
+          Icône automatique
         </Text>
         <Switch
           accessibilityLabel="Adapter automatiquement l’icône à mon aura"
@@ -111,8 +116,8 @@ export function IconControl({
         {setting.error
           ? "Icône indisponible. Réessaie à la prochaine ouverture."
           : setting.enabled
-            ? "L’icône suit ton score quand Aura est ouverte. iOS peut afficher une confirmation."
-            : "Active le changement automatique ou applique une seule fois l’icône de ton niveau actuel."}
+            ? "L’icône suit ton aura à l’ouverture et quand ton score change. iOS peut afficher une confirmation."
+            : "L’icône reste la même quand ton aura change."}
       </Text>
     </View>
   );

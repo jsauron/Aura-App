@@ -48,7 +48,7 @@ Mettre à jour le serveur avant le client. Le serveur ajoute les tables au déma
 - Cercle — toucher un ami, choisir +5, +20 ou +50, décrire le défi et utiliser « Proposer ce défi ». Dans Activité, le destinataire accepte puis signale la réussite. Le créateur valide ou refuse. Seule la validation crédite la récompense, sans débiter le créateur. Les crédits et remboursements dépassant 1 000 sont bloqués.
 - Activité — réagir à une justification ou contester un retrait une fois. Son auteur décide seul de rendre les points ou de maintenir le retrait. Ces interactions nécessitent une amitié active.
 - Bilan — classement net du lundi à 00 h UTC, historique des 100 dernières variations, trois badges permanents, bilan du mois en cours et des mois actifs. Le partage génère une image 1080 × 1920 sans les motifs privés. Les destinations dépendent des apps installées.
-- Profil — montrer son QR à un ami, qui le scanne dans Cercle puis confirme l’invitation. Appliquer manuellement la variante d’icône du score actuel.
+- Profil — montrer son QR à un ami, qui le scanne dans Cercle puis confirme l’invitation. L’icône suit automatiquement le score à l’ouverture et pendant l’utilisation. Le réglage « Icône automatique » permet de désactiver ce comportement.
 - Widget — le dernier score lu par l’app est transmis à WidgetKit. Aucun rafraîchissement serveur autonome en arrière-plan. Tester sur deux iPhone les changements de score, vibrations, confettis, notifications, widget, déconnexion, QR, icônes et partage.
 
 ## Historique d’un ami

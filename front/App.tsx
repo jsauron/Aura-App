@@ -1,4 +1,4 @@
-import { IconControl, applyIcon, useAuraIcon } from "./AuraIcon";
+import { IconControl, useAuraIcon } from "./AuraIcon";
 import * as Haptics from "expo-haptics";
 import { Feed, Challenge, type Post } from "./Social";
 import {
@@ -1640,12 +1640,6 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                   {txt("@" + me.name, 24, ink, true)}
                   {avatar}
                   <IconControl setting={iconSetting} ink={ink} muted={muted} />
-                  {!iconSetting.enabled &&
-                    btn("Mettre l’icône de mon niveau", () =>
-                      applyIcon(me.score).catch(() =>
-                        Alert.alert("Icône indisponible sur cet appareil."),
-                      ),
-                    )}
                   {btn(
                     "Gérer mon cercle  ›" +
                       (data.friends.some(
