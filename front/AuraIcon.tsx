@@ -41,12 +41,14 @@ export function useAuraIcon(id: number | undefined, score: number | undefined) {
   const enabled = preference?.key === key ? preference.enabled : null;
   const [error, setError] = useState(false);
   useEffect(() => {
-    setError(false);
     if (!native || !key) return;
     let live = true;
     Secure.getItemAsync(key)
       .then((value) => {
-        if (live) setPreference({ key, enabled: value !== "off" });
+        if (live) {
+          setError(false);
+          setPreference({ key, enabled: value !== "off" });
+        }
       })
       .catch(() => {
         if (live) setError(true);
