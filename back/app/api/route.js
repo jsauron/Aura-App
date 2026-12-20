@@ -104,7 +104,7 @@ async function face(value) {
     throw json({ error: "Photo illisible" }, 400);
   }
 }
-async function state(id) {
+async function state(id, sessionToken) {
   const me = await one("SELECT id,name,face,score FROM users WHERE id=?", id);
   const friends = await all(
     `SELECT u.id,name,face,score,accepted,sender FROM links JOIN users u ON u.id=CASE WHEN sender=? THEN recipient ELSE sender END WHERE sender=? OR recipient=? ORDER BY score DESC`,
@@ -175,6 +175,12 @@ async function state(id) {
   };
   return {
     me,
+    pushEnabled: !!(await one(
+      "SELECT 1 FROM sessions WHERE uid=? AND token=? AND push IS NOT NULL AND expires>?",
+      id,
+      sessionToken,
+      Date.now(),
+    )),
     feed: await readFeed(all, id),
     friends,
     events,
@@ -250,7 +256,7 @@ async function social(b, id, target, actor) {
       delta,
     );
     await publish({ one, run }, id, target, "challenge", title, delta);
-    return ["🏆 Défi de @" + actor + " · +" + delta, title];
+    return ["🎯 @" + actor + " te défie · +" + delta + " à gagner", title];
   }
   check(Number.isSafeInteger(ref), "Référence invalide");
   if (action === "quest") {
@@ -280,11 +286,11 @@ async function social(b, id, target, actor) {
     await run("UPDATE quests SET status=? WHERE id=?", b.status, ref);
     return [
       {
-        won: "🏆 Défi réussi · +" + q.points,
-        failed: "Défi non validé",
-        review: "Défi à valider",
-        accepted: "Défi accepté",
-        declined: "Défi refusé",
+        won: "🏆 +" + q.points + " d’aura · @" + actor + " valide ton défi",
+        failed: "😮‍💨 @" + actor + " n’a pas validé ton défi",
+        review: "👀 @" + actor + " annonce avoir réussi. Tu valides ?",
+        accepted: "🤝 @" + actor + " relève ton défi",
+        declined: "🫣 @" + actor + " passe son tour",
       }[b.status],
       q.title,
     ];
@@ -330,7 +336,7 @@ async function social(b, id, target, actor) {
       );
       await run("UPDATE feedback SET decision='increased' WHERE eid=?", ref);
       return [
-        "@" + actor + " porte le retrait à −" + total + " points",
+        "💀 @" + actor + " alourdit la sanction · −" + total + " au total",
         "−" + b.increase + " en plus · " + reason,
       ];
     }
@@ -350,7 +356,12 @@ async function social(b, id, target, actor) {
       b.refund ? "returned" : "kept",
       ref,
     );
-    return [b.refund ? "Points rendus ↩" : "Retrait maintenu", e.reason];
+    return [
+      b.refund
+        ? "😮‍💨 @" + actor + " te rend " + -e.delta + " d’aura"
+        : "⚖️ @" + actor + " maintient le retrait · −" + -e.delta,
+      e.reason,
+    ];
   }
   check(e?.target === id && e.actor === target, "Action interdite", 403);
   if (action === "react") {
@@ -366,7 +377,7 @@ async function social(b, id, target, actor) {
       ref,
       emoji,
     );
-    return [emoji + " @" + actor + " a réagi", e.reason];
+    return [emoji + " @" + actor + " a réagi à ton vote", e.reason];
   }
   check(
     action === "appeal" &&
@@ -387,7 +398,10 @@ async function social(b, id, target, actor) {
     appealReason,
   );
   await publish({ one, run }, id, target, "appeal", appealReason, e.delta);
-  return ["@" + actor + " conteste le retrait", appealReason];
+  return [
+    "⚖️ @" + actor + " conteste ton retrait de " + -e.delta + " points",
+    appealReason,
+  ];
 }
 async function notify(id, title, body) {
   const tokens = await all(
@@ -396,6 +410,9 @@ async function notify(id, title, body) {
     Date.now(),
   );
   if (!tokens.length) return;
+  return sendPush(tokens, title, body);
+}
+async function sendPush(tokens, title, body) {
   try {
     const res = await fetch("https://exp.host/--/api/v2/push/send", {
       method: "POST",
@@ -406,11 +423,18 @@ async function notify(id, title, body) {
       signal: AbortSignal.timeout(4500),
     });
     const tickets = await res.json();
-    if (!res.ok || !tickets.data?.every((t) => t.status === "ok"))
-      console.warn("Envoi push incomplet");
+    if (
+      res.ok &&
+      Array.isArray(tickets.data) &&
+      tickets.data.length === tokens.length &&
+      tickets.data.every((t) => t.status === "ok")
+    )
+      return true;
+    console.warn("Envoi push incomplet");
   } catch {
     console.warn("Service push indisponible");
   }
+  return false;
 }
 export async function POST(req) {
   try {
@@ -463,7 +487,7 @@ export async function POST(req) {
         id,
         Date.now() + 30 * 86400000,
       );
-      return json({ ...(await state(id)), token });
+      return json({ ...(await state(id, digest(token))), token });
     }
     const token = digest(req.headers.get("authorization") || "");
     const id = (
@@ -476,7 +500,7 @@ export async function POST(req) {
     check(id, "Reconnecte-toi", 401);
     if (action === "comment" || action === "feedReact") {
       await withTx(() => interact({ one, run, check }, id, b, validateEmoji));
-      return json(await state(id));
+      return json(await state(id, token));
     }
     if (action === "friendHistory") {
       const history = await friendHistory(all, id, name);
@@ -490,13 +514,35 @@ export async function POST(req) {
     if (action === "avatar")
       await run("UPDATE users SET face=? WHERE id=?", await face(b.face), id);
     else if (action === "push") {
-      check(
-        typeof push === "string" &&
-          /^Expo(nent)?PushToken\[[\w-]{5,200}\]$/.test(push),
-        "Token invalide",
-      );
-      await run("UPDATE sessions SET push=NULL WHERE push=?", push);
-      await run("UPDATE sessions SET push=? WHERE token=?", push, token);
+      if (push === null) {
+        await run("UPDATE sessions SET push=NULL WHERE token=?", token);
+      } else {
+        check(
+          typeof push === "string" &&
+            /^Expo(nent)?PushToken\[[\w-]{5,200}\]$/.test(push),
+          "Token invalide",
+        );
+        const changed = await withTx(async () => {
+          const current = await one(
+            "SELECT push FROM sessions WHERE token=? AND expires>?",
+            token,
+            Date.now(),
+          );
+          check(current, "Reconnecte-toi", 401);
+          if (current.push === push) return false;
+          await run("UPDATE sessions SET push=NULL WHERE push=?", push);
+          await run("UPDATE sessions SET push=? WHERE token=?", push, token);
+          return true;
+        });
+        if (b.test === true && changed) {
+          const testAccepted = await sendPush(
+            [{ push }],
+            "✨ Test réussi · Aura te capte",
+            "Tu recevras ici les votes, les défis et les verdicts de ton cercle.",
+          );
+          return json({ ...(await state(id, token)), testAccepted });
+        }
+      }
     } else if (action !== "state") {
       const target = (await one("SELECT id FROM users WHERE name=?", name))?.id;
       check(target && target !== id, "Ami introuvable");
@@ -519,7 +565,7 @@ export async function POST(req) {
         );
         await notify(
           target,
-          "Nouvelle invitation",
+          "👋 Une place dans ton cercle ?",
           "@" + actor + " veut rejoindre ton cercle.",
         );
       } else if (action === "accept") {
@@ -535,7 +581,7 @@ export async function POST(req) {
         );
         await notify(
           target,
-          "Cercle agrandi",
+          "🤝 Ça y est, vous êtes amis !",
           "@" + actor + " a accepté ton invitation.",
         );
       } else if (action === "remove") {
@@ -599,18 +645,16 @@ export async function POST(req) {
         });
         await notify(
           target,
-          (delta > 0 ? "🔥 " : "💀 ") +
-            actor[0].toUpperCase() +
-            actor.slice(1) +
-            (delta > 0 ? " vous a offert " : " vient de vous retirer ") +
+          (delta > 0 ? "🔥 +" : "💀 −") +
             Math.abs(delta) +
-            (Math.abs(delta) === 1 ? " point" : " points") +
-            " d’aura",
-          reason,
+            " d’aura · @" +
+            actor +
+            (delta > 0 ? " te régale" : " te sanctionne"),
+          "« " + reason + " »",
         );
       } else throw json({ error: "Action inconnue" }, 400);
     }
-    return json(await state(id));
+    return json(await state(id, token));
   } catch (e) {
     if (e instanceof Response) return e;
     console.error(e.message);

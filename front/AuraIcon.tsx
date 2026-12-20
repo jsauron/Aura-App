@@ -110,7 +110,9 @@ export function IconControl({
       <Text style={{ color: muted, fontSize: 13, lineHeight: 18 }}>
         {setting.error
           ? "Icône indisponible. Réessaie à la prochaine ouverture."
-          : "L’icône suit ton score quand Aura est ouverte. iOS peut afficher une confirmation."}
+          : setting.enabled
+            ? "L’icône suit ton score quand Aura est ouverte. iOS peut afficher une confirmation."
+            : "Active le changement automatique ou applique une seule fois l’icône de ton niveau actuel."}
       </Text>
     </View>
   );

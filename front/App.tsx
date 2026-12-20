@@ -37,7 +37,8 @@ import * as Picker from "expo-image-picker";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import * as Secure from "expo-secure-store";
 import * as Notifications from "expo-notifications";
-import Constants from "expo-constants";
+import { Opening, clearPreview, savePreview, loadPreview } from "./Opening";
+import { PushControl } from "./PushControl";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -70,6 +71,7 @@ type FriendHistory = {
   }[];
 };
 type State = Extra & {
+  pushEnabled?: boolean;
   feed?: Post[];
   me: Person;
   friends: Person[];
@@ -183,11 +185,21 @@ function Gauge({ score, big = false }: { score: number; big?: boolean }) {
     </View>
   );
 }
+const FadeArea = Animated.createAnimatedComponent(SafeAreaView);
 export default function App() {
   const session = useSession();
   return (
     <SafeAreaProvider>
-      <Home key={session.data?.me.id ?? "guest"} session={session} />
+      {session.opening !== "ready" ? (
+        <Opening
+          mode={session.mode}
+          preview={session.preview}
+          failed={session.opening === "failed"}
+          retry={session.restore}
+        />
+      ) : (
+        <Home key={session.data?.me.id ?? "guest"} session={session} />
+      )}
     </SafeAreaProvider>
   );
 }
@@ -204,6 +216,13 @@ const labels: Record<string, string> = {
   declined: "Refusé",
 };
 function useSession() {
+  const [opening, setOpening] = useState<"loading" | "failed" | "ready">(
+    "loading",
+  );
+  const [preview, setPreview] =
+    useState<Awaited<ReturnType<typeof loadPreview>>>();
+  const saved = useRef("");
+
   const [mode, setMode] = useState<string | null>(null);
   const [history, showHistory] = useState<FriendHistory>();
   const [data, set] = useState<State>(),
@@ -219,18 +238,27 @@ function useSession() {
     [busy, L] = useState(false),
     [offline, O] = useState(false);
   const token = useRef(""),
-    lock = useRef(false);
+    lock = useRef<Promise<void> | null>(null);
   const call = React.useCallback(async function call(
     action: string,
     params: object = {},
     silent = false,
   ) {
+    if (action === "push") {
+      // Returning from the iOS permission sheet can start a concurrent refresh.
+      const session = token.current;
+      if (lock.current) await lock.current;
+      if (!session || session !== token.current) return false;
+    }
     if (lock.current) {
       if (!silent)
         Alert.alert("Synchronisation en cours", "Réessaie dans un instant.");
       return false;
     }
-    lock.current = true;
+    let release!: () => void;
+    lock.current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     if (!silent) L(true);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
@@ -247,7 +275,15 @@ function useSession() {
       const result = await res.json();
       if (res.status === 401 || (action === "logout" && res.ok)) {
         token.current = "";
-        await Secure.deleteItemAsync("session");
+        setPreview(undefined);
+        saved.current = "";
+        await Promise.allSettled([
+          Secure.deleteItemAsync("session"),
+          clearPreview(),
+        ]);
+        toggle(true);
+        setOpening("ready");
+        O(false);
         showHistory(undefined);
         set(undefined);
         go(0);
@@ -255,7 +291,7 @@ function useSession() {
         R("");
         B("");
         F(faces[0]);
-        return true;
+        return action === "logout";
       }
       if (action === "friendHistory") {
         if (
@@ -276,6 +312,7 @@ function useSession() {
         return true;
       }
       if (!res.ok) {
+        if (action === "state") O(true);
         if (!silent) Alert.alert("Aura", result.error);
         return false;
       }
@@ -292,7 +329,28 @@ function useSession() {
           ? current
           : undefined,
       );
+      if (!result.me || !Array.isArray(result.friends))
+        throw new Error("Invalid state");
       set(result);
+      setOpening("ready");
+      if (action === "push" && result.testAccepted === false)
+        Alert.alert(
+          "Test non envoyé",
+          "Expo n’a pas accepté le test. Désactive puis réactive les notifications pour réessayer.",
+        );
+      const stamp = JSON.stringify([
+        result.me.id,
+        result.me.score,
+        result.friends
+          .filter((f: Person) => f.accepted)
+          .map((f: Person) => [f.id, f.score]),
+      ]);
+      if (saved.current !== stamp) {
+        saved.current = stamp;
+        void savePreview(token.current, result.me, result.friends).catch(() => {
+          saved.current = "";
+        });
+      }
       O(false);
       return true;
     } catch {
@@ -305,18 +363,35 @@ function useSession() {
       return false;
     } finally {
       clearTimeout(timeout);
-      lock.current = false;
+      lock.current = null;
+      release();
       L(false);
     }
   }, []);
+  const restore = React.useCallback(
+    () =>
+      Secure.getItemAsync("session")
+        .then(async (t) => {
+          if (!t) {
+            setOpening("ready");
+            return;
+          }
+          token.current = t;
+          setPreview(await loadPreview(t));
+          if (!(await call("state", {}, true)) && token.current)
+            setOpening("failed");
+        })
+        .catch(() => setOpening("failed")),
+    [call],
+  );
   useEffect(() => {
-    Secure.getItemAsync("mode").then(setMode);
-    Secure.getItemAsync("session").then((t) => {
-      if (t) {
-        token.current = t;
-        call("state");
-      }
-    });
+    Secure.getItemAsync("mode")
+      .then(setMode)
+      .catch(() => {});
+    void restore();
+  }, [restore]);
+  useEffect(() => {
+    if (opening === "loading") return;
     const refresh = () => {
       if (token.current && AppState.currentState === "active")
         call("state", {}, true);
@@ -329,8 +404,14 @@ function useSession() {
       app.remove();
       sub.remove();
     };
-  }, [call]);
+  }, [call, opening]);
   return {
+    opening,
+    preview,
+    restore: () => {
+      setOpening("loading");
+      void restore();
+    },
     data,
     history,
     showHistory,
@@ -361,6 +442,16 @@ function useSession() {
 }
 function Home({ session }: { session: ReturnType<typeof useSession> }) {
   const system = useColorScheme();
+  const [fade] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const transition = Animated.timing(fade, {
+      toValue: 1,
+      duration: 230,
+      useNativeDriver: true,
+    });
+    transition.start();
+    return () => transition.stop();
+  }, [fade]);
   const [activity, tab] = useState<"Feed" | "Moi" | "À traiter">("Feed");
   const [manage, setManage] = useState(false);
   const [challenge, setChallenge] = useState<number | null>(null);
@@ -407,28 +498,6 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
   const ink = dark ? "#faf8ff" : "#211942",
     muted = dark ? "#c5bfde" : "#5f567d",
     accent = dark ? "#bfb2ff" : "#5938cf";
-  async function push() {
-    try {
-      const projectId =
-        Constants.easConfig?.projectId ||
-        Constants.expoConfig?.extra?.eas?.projectId;
-      if (!projectId || Constants.executionEnvironment === "storeClient")
-        return Alert.alert(
-          "Notifications",
-          "Utilise une version iOS configurée avec EAS pour activer les notifications.",
-        );
-      if (!(await Notifications.requestPermissionsAsync()).granted)
-        return Alert.alert("Autorise les notifications dans Réglages.");
-      if (
-        await call("push", {
-          push: (await Notifications.getExpoPushTokenAsync({ projectId })).data,
-        })
-      )
-        Alert.alert("Notifications activées");
-    } catch {
-      Alert.alert("Enregistrement impossible sur cet appareil.");
-    }
-  }
   async function choose(f: string) {
     if (data) await call("avatar", { face: f });
     else F(f);
@@ -781,7 +850,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
           backgroundColor: dark ? "#6551ff33" : "#9895ff44",
         }}
       />
-      <SafeAreaView style={{ flex: 1 }}>
+      <FadeArea style={{ flex: 1, opacity: fade }}>
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <ScrollView
             key={page + "-" + activeTab + "-" + manage}
@@ -869,7 +938,10 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                         {txt("Voir mon historique  ›", 14, accent, true)}
                       </View>
                       <View
-                        style={{ height: 184, justifyContent: "space-between" }}
+                        style={{
+                          height: 184,
+                          justifyContent: "space-between",
+                        }}
                       >
                         {["+1k", "0", "−1k"].map((s) => (
                           <Text key={s} style={{ color: muted, fontSize: 11 }}>
@@ -1569,7 +1641,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                   {avatar}
                   <IconControl setting={iconSetting} ink={ink} muted={muted} />
                   {!iconSetting.enabled &&
-                    btn("Appliquer l’icône · " + level(me.score), () =>
+                    btn("Mettre l’icône de mon niveau", () =>
                       applyIcon(me.score).catch(() =>
                         Alert.alert("Icône indisponible sur cet appareil."),
                       ),
@@ -1585,7 +1657,13 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                       setManage(true);
                     },
                   )}
-                  {btn("Activer les notifications", push, true)}
+                  <PushControl
+                    enabled={data.pushEnabled}
+                    ink={ink}
+                    muted={muted}
+                    busy={busy}
+                    call={call}
+                  />
                   {btn("Se déconnecter", () => call("logout"))}
                 </>,
               )
@@ -1612,7 +1690,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
           score={me?.score}
           title={level(me?.score ?? 0)}
         />
-      </SafeAreaView>
+      </FadeArea>
     </LinearGradient>
   );
 }

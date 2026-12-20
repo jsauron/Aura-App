@@ -35,8 +35,8 @@ test("Cercle, limites, historique et notification", async (t) => {
   await call("push", b, { push: "ExpoPushToken[abc123]" });
   await call("change", a, change);
   const [push] = JSON.parse(mock.mock.calls[0].arguments[1].body);
-  assert.equal(push.title, "💀 Jeanne vient de vous retirer 20 points d’aura");
-  assert.equal(push.body, change.reason);
+  assert.equal(push.title, "💀 −20 d’aura · @jeanne te sanctionne");
+  assert.equal(push.body, "« " + change.reason + " »");
   const state = await call("state", b);
   assert.equal(state.me.score, 80);
   assert.equal(state.events[0].reason, change.reason);
@@ -276,4 +276,41 @@ test("Feed commun, réactions, commentaires, défis et retrait des accès", asyn
   assert.deepEqual((await call("state", c)).feed, []);
   await call("comment", c, { ref, body: "Non" }, 403);
   await call("feedReact", c, { ref, emoji: "😂" }, 403);
+});
+
+test("Notifications par session, test ciblé, arrêt et échec Expo", async (t) => {
+  const user = { name: "testpush", face: "🐼", password: "abcdefgh" };
+  const a = (await call("register", "", user)).token;
+  const b = (await call("login", "", user)).token;
+  const sent = [];
+  const mock = t.mock.method(globalThis, "fetch", async (url, req) => {
+    sent.push(JSON.parse(req.body));
+    return Response.json({ data: [{ status: "ok" }] });
+  });
+  const first = "ExpoPushToken[device01]",
+    second = "ExpoPushToken[device02]";
+  assert.equal((await call("state", a)).pushEnabled, false);
+  await call("push", b, { push: second });
+  const on = await call("push", a, { push: first, test: true });
+  assert.equal(on.pushEnabled, true);
+  assert.equal(on.testAccepted, true);
+  assert.deepEqual(
+    sent[0].map((t) => t.to),
+    [first],
+  );
+  await call("push", a, { push: first, test: true });
+  assert.equal(sent.length, 1);
+  assert.equal((await call("push", a, { push: null })).pushEnabled, false);
+  assert.equal((await call("state", b)).pushEnabled, true);
+  assert.equal(sent.length, 1);
+  mock.mock.mockImplementation(async () =>
+    Response.json({ data: [{ status: "error" }] }),
+  );
+  assert.equal(
+    (await call("push", a, { push: first, test: true })).testAccepted,
+    false,
+  );
+  await call("push", b, { push: first });
+  assert.equal((await call("state", a)).pushEnabled, false);
+  await call("push", a, { push: "invalid" }, 400);
 });
