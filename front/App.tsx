@@ -1,3 +1,4 @@
+import { IconControl, applyIcon, useAuraIcon } from "./AuraIcon";
 import * as Haptics from "expo-haptics";
 import { Feed, Challenge, type Post } from "./Social";
 import {
@@ -8,7 +9,6 @@ import {
   Scan,
   Code,
   Recap,
-  native,
   type Extra,
 } from "./Extras";
 import React, { useEffect, useRef, useState } from "react";
@@ -526,30 +526,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
       </View>
     </BlurView>
   );
-  const icon = async (score: number) => {
-    if (!native) return Alert.alert("Une build iOS est nécessaire.");
-    try {
-      await (
-        await import("expo-alternate-app-icons")
-      ).setAlternateAppIcon(
-        score <= -750
-          ? "Night"
-          : score < 0
-            ? "Ruby"
-            : score === 0
-              ? "Mist"
-              : score < 250
-                ? null
-                : score < 500
-                  ? "Nova"
-                  : score < 750
-                    ? "Mint"
-                    : "Sun",
-      );
-    } catch {
-      Alert.alert("Icône indisponible sur cet appareil.");
-    }
-  };
+  const iconSetting = useAuraIcon(data?.me.id, data?.me.score);
   const me = data?.me,
     friends = data?.friends.filter((f) => f.accepted) || [],
     target = friends.find((f) => f.id === selected);
@@ -1590,9 +1567,13 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                   </Halo>
                   {txt("@" + me.name, 24, ink, true)}
                   {avatar}
-                  {btn("Appliquer l’icône · " + level(me.score), () =>
-                    icon(me.score),
-                  )}
+                  <IconControl setting={iconSetting} ink={ink} muted={muted} />
+                  {!iconSetting.enabled &&
+                    btn("Appliquer l’icône · " + level(me.score), () =>
+                      applyIcon(me.score).catch(() =>
+                        Alert.alert("Icône indisponible sur cet appareil."),
+                      ),
+                    )}
                   {btn(
                     "Gérer mon cercle  ›" +
                       (data.friends.some(
@@ -1624,7 +1605,13 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
             </View>
           )}
         </KeyboardAvoidingView>
-        <Effects score={me?.score} title={level(me?.score ?? 0)} />
+        <Effects
+          events={data?.events}
+          weekly={data?.weekly}
+          name={me?.name}
+          score={me?.score}
+          title={level(me?.score ?? 0)}
+        />
       </SafeAreaView>
     </LinearGradient>
   );

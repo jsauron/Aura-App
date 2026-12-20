@@ -41,11 +41,10 @@
             {
               "name": "AuraScore",
               "displayName": "Mon aura",
-              "description": "Ton dernier score synchronisé.",
+              "description": "Ton aura, tes dernières variations et le podium de la semaine.",
               "ios": {
-                "supportedFamilies": [
-                  "systemSmall"
-                ],
+                "supportedFamilies": ["systemSmall", "systemMedium", "systemLarge"],
+                "contentMarginsDisabled": true,
                 "initialLayout": "./ScoreWidget.tsx"
               }
             }

@@ -153,22 +153,59 @@ function Burst() {
     </View>
   );
 }
-export function Effects({ score, title }: { score?: number; title: string }) {
+export function Effects({
+  score,
+  title,
+  events,
+  weekly,
+  name,
+}: {
+  score?: number;
+  title: string;
+  events?: { name: string; delta: number; at: number }[];
+  weekly?: Extra["weekly"];
+  name?: string;
+}) {
+  const index = weekly?.findIndex((p) => p.name === name) ?? -1;
+  const pulse = useRef({ score, on: false });
+  const snapshot = JSON.stringify({
+    score: score === undefined ? "—" : String(score),
+    title: score === undefined ? "Ouvre Aura" : title,
+    recent: (events ?? []).slice(0, 3).map((e) => ({
+      name: e.name,
+      delta: e.delta,
+      time: new Date(e.at).toLocaleTimeString("fr-FR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    })),
+    podium: weekly?.slice(0, 3) ?? [],
+    rank: index < 0 ? "" : "Moi · #" + (index + 1),
+  });
+  useEffect(() => {
+    if (!native) return;
+    let live = true;
+    void import("./ScoreWidget")
+      .then((widget) => {
+        if (!live) return;
+        if (pulse.current.score !== score)
+          pulse.current = { score, on: !pulse.current.on };
+        widget.default.updateSnapshot({
+          ...JSON.parse(snapshot),
+          pulse: pulse.current.on,
+        });
+      })
+      .catch(() => console.warn("Widget indisponible"));
+    return () => {
+      live = false;
+    };
+  }, [snapshot, score]);
+
   const old = useRef({ score, title }),
     [burst, setBurst] = useState(0);
   useEffect(() => {
     const last = old.current;
     old.current = { score, title };
-    if (native) {
-      void import("./ScoreWidget")
-        .then((widget) =>
-          widget.default.updateSnapshot({
-            score: score === undefined ? "—" : String(score),
-            title: score === undefined ? "Connexion requise" : title,
-          }),
-        )
-        .catch(() => console.warn("Widget indisponible"));
-    }
     if (score === undefined || last.score === undefined || last.score === score)
       return;
     const up = last.score < score;
