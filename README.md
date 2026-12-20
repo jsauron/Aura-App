@@ -103,3 +103,9 @@ vercel deploy --prod
 Les tables posts, reactions et comments sont créées automatiquement. Aucun import de secrets ni reprise des justifications historiques. Les nouvelles activités sont visibles par leurs participants et leurs amis communs actuels. Les réactions et commentaires sont partagés avec les lecteurs de la carte. L’API renvoie les 50 dernières publications accessibles et jusqu’à 50 commentaires récents par carte. Les badges et changements de titre accompagnent la variation de score correspondante. Pour tester, utiliser trois comptes amis entre eux puis retirer un lien et vérifier la disparition des cartes entre tiers.
 
 Le client du build 3 mis à jour détecte la présence de feed dans la réponse du serveur. En attendant le déploiement du backend, il conserve l’historique personnel et les récompenses de 5, 20 et 50 points.
+
+
+## Auteurs
+
+- [Jeanne Sauron](https://github.com/jsauron)
+- [Hassene Afif](https://github.com/hasseneafif)
