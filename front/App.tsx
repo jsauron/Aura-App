@@ -1,3 +1,4 @@
+import { Points, Burst, available } from "./Points";
 import { IconControl, useAuraIcon } from "./AuraIcon";
 import * as Haptics from "expo-haptics";
 import { Feed, Challenge, type Post } from "./Social";
@@ -71,6 +72,7 @@ type FriendHistory = {
   }[];
 };
 type State = Extra & {
+  maxChange?: number;
   pushEnabled?: boolean;
   feed?: Post[];
   me: Person;
@@ -454,6 +456,8 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
   }, [fade]);
   const [activity, tab] = useState<"Feed" | "Moi" | "À traiter">("Feed");
   const [manage, setManage] = useState(false);
+  const [burst, setBurst] = useState(0);
+  const clearBurst = React.useCallback(() => setBurst(0), []);
   const [challenge, setChallenge] = useState<number | null>(null);
 
   const [appeal, setAppeal] = useState<{ id: number; reason: string } | null>(
@@ -599,6 +603,57 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
   const me = data?.me,
     friends = data?.friends.filter((f) => f.accepted) || [],
     target = friends.find((f) => f.id === selected);
+  const limit = data?.maxChange === 1000 ? 1000 : 100;
+  function remaining(e: { name: string; delta: number }) {
+    const friendScore = friends.find((f) => f.name === e.name)?.score;
+    return Math.max(
+      0,
+      Math.min(
+        limit + e.delta,
+        friendScore === undefined ? 0 : 1000 + friendScore,
+      ),
+    );
+  }
+  function sendPoints(f: Person) {
+    const note = reason.trim();
+    if (!note || note.length > 140)
+      return Alert.alert(
+        "Ajoute une justification",
+        "Explique ton geste en 140 caractères maximum.",
+      );
+    if (Math.abs(delta) > available(f.score, delta, limit))
+      return Alert.alert(
+        "Montant indisponible",
+        "Choisis un montant compatible avec la jauge de @" + f.name + ".",
+      );
+    const send = async () => {
+      if (await call("change", { name: f.name, reason: note, delta })) {
+        S(0);
+        R("");
+        if (Math.abs(delta) >= 500) setBurst(delta);
+      }
+    };
+    if (Math.abs(delta) <= 100) return void send();
+    Alert.alert(
+      signed(delta) + " points pour @" + f.name + " ?",
+      f.score +
+        " → " +
+        (f.score + delta) +
+        " · " +
+        level(f.score + delta) +
+        "\n« " +
+        note +
+        " »",
+      [
+        { text: "Annuler", style: "cancel" },
+        {
+          text: delta < 0 ? "Retirer" : "Donner",
+          style: delta < 0 ? "destructive" : "default",
+          onPress: send,
+        },
+      ],
+    );
+  }
   const opponent = friends.find((f) => f.id === challenge);
   const activeTab = activity === "Feed" && !data?.feed ? "Moi" : activity;
   const pendingQuests =
@@ -964,7 +1019,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                           else {
                             S(target === f ? 0 : f.id);
                             R("");
-                            D(20);
+                            D(f.score > 980 ? -20 : 20);
                           }
                         }}
                       >
@@ -985,30 +1040,28 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                       </Pressable>
                       {target === f && (
                         <>
-                          <View style={{ ...row, flexWrap: "wrap" }}>
-                            {[-50, -20, -5, 5, 20, 50].map((n) =>
-                              btn(signed(n), () => D(n), delta === n),
-                            )}
-                          </View>
+                          <Points
+                            score={f.score}
+                            name={f.name}
+                            limit={limit}
+                            delta={delta}
+                            choose={D}
+                            level={level}
+                            ink={ink}
+                            muted={muted}
+                            busy={busy}
+                            dark={dark}
+                          />
                           {field("Justification", reason, R)}
                           {data.feed &&
                             txt("Visible par vos amis en commun.", 13, muted)}
-                          {btn(
-                            "Envoyer " + signed(delta) + " points",
-                            async () => {
-                              if (
-                                await call("change", {
-                                  name: f.name,
-                                  reason,
-                                  delta,
-                                })
-                              ) {
-                                S(0);
-                                R("");
-                              }
-                            },
-                            true,
-                          )}
+                          {Math.abs(delta) <=
+                            available(f.score, delta, limit) &&
+                            btn(
+                              "Envoyer " + signed(delta) + " points",
+                              () => sendPoints(f),
+                              true,
+                            )}
                           {btn("Proposer un défi", () => setChallenge(f.id))}
                           {btn("Voir l’historique", () =>
                             call("friendHistory", { name: f.name }),
@@ -1356,11 +1409,11 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                             {e.decision === "pending" ? (
                               <>
                                 {txt("Retrait contesté")}
-                                {increase?.id === e.id ? (
+                                {increase?.id === e.id && remaining(e) > 0 ? (
                                   <>
                                     {txt(
                                       "Points supplémentaires à retirer (1 à " +
-                                        (100 + e.delta) +
+                                        remaining(e) +
                                         ")",
                                       15,
                                     )}
@@ -1375,7 +1428,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                                           amount: amount.replace(/[^0-9]/g, ""),
                                         })
                                       }
-                                      maxLength={2}
+                                      maxLength={3}
                                       placeholder="Montant"
                                       placeholderTextColor={muted}
                                       style={{
@@ -1399,7 +1452,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                                         setIncrease({ ...increase, reason }),
                                     )}
                                     {Number(increase.amount) > 0 &&
-                                    Number(increase.amount) <= 100 + e.delta ? (
+                                    Number(increase.amount) <= remaining(e) ? (
                                       <>
                                         {txt(
                                           "Retrait total · " +
@@ -1436,7 +1489,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                                       !!increase.amount &&
                                       txt(
                                         "Choisis entre 1 et " +
-                                          (100 + e.delta) +
+                                          remaining(e) +
                                           " points.",
                                         14,
                                         muted,
@@ -1465,7 +1518,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                                           refund: false,
                                         }),
                                     )}
-                                    {e.delta > -100 &&
+                                    {remaining(e) > 0 &&
                                       btn("Augmenter le retrait", () =>
                                         setIncrease({
                                           id: e.id,
@@ -1685,6 +1738,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
           title={level(me?.score ?? 0)}
         />
       </FadeArea>
+      {!!burst && <Burst delta={burst} done={clearBurst} />}
     </LinearGradient>
   );
 }

@@ -186,7 +186,7 @@ test("Hausse du retrait une seule fois, dans les limites du score", async () => 
   for (const invalid of [
     { increase: 0 },
     { increase: -1 },
-    { increase: 81 },
+    { increase: 981 },
     { increase: 1.5 },
     { reason: " " },
     { refund: true },
@@ -313,4 +313,46 @@ test("Notifications par session, test ciblé, arrêt et échec Expo", async (t) 
   await call("push", b, { push: first });
   assert.equal((await call("state", a)).pushEnabled, false);
   await call("push", a, { push: "invalid" }, 400);
+});
+
+test("Montants personnalisés, notifications et contestation à 1 000 points", async (t) => {
+  const register = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🐯" }))
+      .token;
+  const a = await register("nina"),
+    b = await register("eli");
+  await call("invite", a, { name: "eli" });
+  const accepted = await call("accept", b, { name: "nina" });
+  assert.equal(accepted.maxChange, 1000);
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ status: "ok" }] }),
+  );
+  await call("push", b, { push: "ExpoPushToken[testing123]" });
+  const vote = (delta, status = 200) =>
+    call("change", a, { name: "eli", delta, reason: "Un geste" }, status);
+  for (const n of [0, 1.5, -1001, 1001, "37", 1000]) await vote(n, 400);
+  assert.equal(mock.mock.calls.length, 0);
+  await vote(-100);
+  await vote(1000);
+  await vote(1, 400);
+  await vote(-1000);
+  await vote(500);
+  await vote(-800);
+  const titles = mock.mock.calls.map(
+    (c) => JSON.parse(c.arguments[1].body)[0].title,
+  );
+  assert.deepEqual(
+    titles.map((v) => v.split(" ")[0]),
+    ["💀", "👑", "🌑", "🚀", "☢️"],
+  );
+  const ref = (await call("state", b)).events[0].id;
+  await call("appeal", b, { name: "nina", ref, appealReason: "Pourquoi ?" });
+  const decision = { name: "eli", ref, reason: "Deuxième geste" };
+  await call("decide", a, { ...decision, increase: 201 }, 400);
+  await call("decide", a, { ...decision, increase: 200 });
+  assert.equal((await call("state", b)).me.score, -500);
+  await vote(-500);
+  await vote(-1, 400);
+  await vote(37);
+  assert.equal((await call("state", b)).me.score, -963);
 });

@@ -104,6 +104,22 @@ async function face(value) {
     throw json({ error: "Photo illisible" }, 400);
   }
 }
+const maxChange = 1000;
+function changeTitle(delta, actor) {
+  const amount = Math.abs(delta);
+  const prefix = (delta > 0 ? "+" : "−") + amount + " d’aura · @" + actor;
+  if (amount === maxChange)
+    return delta > 0
+      ? "👑 " + prefix + " signe un don légendaire"
+      : "🌑 " + prefix + " déclenche une éclipse";
+  if (amount >= 500)
+    return delta > 0
+      ? "🚀 " + prefix + " vient de changer ta vie"
+      : "☢️ " + prefix + " a choisi la violence";
+  return delta > 0
+    ? "🔥 " + prefix + " te régale"
+    : "💀 " + prefix + " te sanctionne";
+}
 async function state(id, sessionToken) {
   const me = await one("SELECT id,name,face,score FROM users WHERE id=?", id);
   const friends = await all(
@@ -175,6 +191,7 @@ async function state(id, sessionToken) {
   };
   return {
     me,
+    maxChange,
     pushEnabled: !!(await one(
       "SELECT 1 FROM sessions WHERE uid=? AND token=? AND push IS NOT NULL AND expires>?",
       id,
@@ -312,8 +329,8 @@ async function social(b, id, target, actor) {
         b.refund === undefined &&
           Number.isInteger(b.increase) &&
           b.increase > 0 &&
-          total <= 100,
-        "Le retrait total doit augmenter sans dépasser 100 points.",
+          total <= maxChange,
+        "Le retrait total doit augmenter sans dépasser 1 000 points.",
       );
       check(
         reason && reason.length <= 140,
@@ -599,8 +616,10 @@ export async function POST(req) {
           "Justification obligatoire (140 caractères max.)",
         );
         check(
-          Number.isInteger(delta) && delta !== 0 && Math.abs(delta) <= 100,
-          "Choisis entre 1 et 100 points",
+          Number.isInteger(delta) &&
+            delta !== 0 &&
+            Math.abs(delta) <= maxChange,
+          "Choisis entre 1 et 1 000 points",
         );
         await withTx(async () => {
           check(
@@ -643,15 +662,7 @@ export async function POST(req) {
             event.lastInsertRowid,
           );
         });
-        await notify(
-          target,
-          (delta > 0 ? "🔥 +" : "💀 −") +
-            Math.abs(delta) +
-            " d’aura · @" +
-            actor +
-            (delta > 0 ? " te régale" : " te sanctionne"),
-          "« " + reason + " »",
-        );
+        await notify(target, changeTitle(delta, actor), "« " + reason + " »");
       } else throw json({ error: "Action inconnue" }, 400);
     }
     return json(await state(id, token));
