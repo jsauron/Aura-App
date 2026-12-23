@@ -109,3 +109,11 @@ Le client du build 3 mis à jour détecte la présence de feed dans la réponse 
 
 - [Jeanne Sauron](https://github.com/jsauron)
 - [Hassene Afif](https://github.com/hasseneafif)
+
+### GIF dans les commentaires
+
+Créer une clé API iOS sur le [tableau de bord GIPHY](https://developers.giphy.com/dashboard/). Configurer `EXPO_PUBLIC_GIPHY_API_KEY` dans l’environnement production d’Expo puis publier avec `eas update --channel production --platform ios --environment production` depuis `front/`. Expo inclut cette clé client publique dans le bundle. Pour les essais locaux, utiliser `front/.env.local` (ignoré par Git). Sans clé, le bouton GIF est masqué.
+
+Dans Activité → Feed → Commenter, toucher GIF, rechercher, sélectionner puis envoyer avec ou sans légende. Le commentaire stocke uniquement le marqueur `[GIF GIPHY identifiant]` et le texte éventuel dans les 280 caractères existants. Les anciens clients voient le marqueur en clair. GIPHY reçoit les recherches, les identifiants des GIF consultés et les événements de consultation, sélection et envoi associés à un identifiant aléatoire par installation. Les légendes et pseudos ne sont pas envoyés à GIPHY. Tenir compte de ces échanges dans les informations de confidentialité avant distribution publique.
+
+Lancer `node --test tests/commentGifs.cjs` dans `front/` pour les tests simulés. Sur iPhone, vérifier aussi les tendances, le chargement d’un GIF chez un autre ami et le retrait d’un GIF avant envoi.

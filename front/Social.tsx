@@ -1,3 +1,4 @@
+import { CommentBox, Thread } from "./GifComments";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -89,7 +90,6 @@ function Card({
   const [appealing, setAppealing] = useState(false);
   const [reason, setReason] = useState("");
   const [thread, toggle] = useState(false),
-    [draft, write] = useState(""),
     [custom, choose] = useState(false),
     [emoji, setEmoji] = useState("");
   const [opacity] = useState(() => new Animated.Value(0));
@@ -373,42 +373,23 @@ function Card({
           </View>
           {thread && (
             <>
-              {p.comments.map((c, i) => (
-                <View key={c.at + "-" + i} style={{ gap: 4 }}>
-                  <Text style={{ color: muted, fontSize: 13 }}>
-                    @{c.name} · {day(c.at)} à {time(c.at)}
-                  </Text>
-                  <Text style={{ color: ink, fontSize: 16 }}>{c.body}</Text>
-                </View>
-              ))}
-              <View style={row}>
-                <TextInput
-                  style={input}
-                  maxLength={280}
-                  multiline
-                  value={draft}
-                  onChangeText={write}
-                  placeholder="Ton commentaire…"
-                  placeholderTextColor={muted}
-                  editable={!busy}
-                />
-                <Pressable
-                  style={pill}
-                  disabled={busy || !draft.trim()}
-                  onPress={async () => {
-                    if (
-                      await call("comment", { ref: p.id, body: draft.trim() })
-                    )
-                      write("");
-                  }}
-                >
-                  <Text style={{ color: draft.trim() ? accent : muted }}>
-                    Envoyer
-                  </Text>
-                </Pressable>
-              </View>
+              <Thread
+                comments={p.comments}
+                ink={ink}
+                muted={muted}
+                header={(at) => day(at) + " à " + time(at)}
+              />
             </>
           )}
+          <CommentBox
+            visible={thread}
+            busy={busy}
+            ink={ink}
+            muted={muted}
+            accent={accent}
+            dark={dark}
+            send={(body) => call("comment", { ref: p.id, body })}
+          />
         </View>
       </BlurView>
     </Animated.View>
