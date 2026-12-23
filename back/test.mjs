@@ -272,6 +272,8 @@ test("Feed commun, réactions, commentaires, défis et retrait des accès", asyn
     ["won", "challenge", "returned", "appeal", "change"],
   );
   assert.equal(feed[0].amount, 37);
+  assert.equal(feed[0].canAppeal, 1);
+  assert.equal(feed[1].canAppeal, 0);
   await call("remove", a, { name: "clara" });
   assert.deepEqual((await call("state", c)).feed, []);
   await call("comment", c, { ref, body: "Non" }, 403);
@@ -355,4 +357,70 @@ test("Montants personnalisés, notifications et contestation à 1 000 points", a
   await vote(-1, 400);
   await vote(37);
   assert.equal((await call("state", b)).me.score, -963);
+});
+
+test("Contestation du cercle : ami commun, motif, autorité et verdict unique", async (t) => {
+  const register = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🦊" }))
+      .token;
+  const a = await register("alice2"),
+    b = await register("bob2"),
+    c = await register("cleo");
+  const link = async (token, name, other, from) => {
+    await call("invite", token, { name });
+    await call("accept", other, { name: from });
+  };
+  await link(a, "bob2", b, "alice2");
+  await link(c, "alice2", a, "cleo");
+  const change = async (delta) =>
+    (await call("change", a, { name: "bob2", delta, reason: "Le gâteau" }))
+      .feed[0];
+  const vote = await change(25);
+  const appeal = { ref: vote.id, appealReason: "  Il en reste  " };
+  await call("circleAppeal", c, appeal, 403);
+  await link(c, "bob2", b, "cleo");
+  for (const participant of [a, b])
+    await call("circleAppeal", participant, appeal, 403);
+  for (const appealReason of ["  ", "x".repeat(281), null])
+    await call("circleAppeal", c, { ...appeal, appealReason }, 400);
+  assert.equal((await call("state", c)).feed[0].canAppeal, 1);
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ status: "ok" }] }),
+  );
+  await call("push", a, { push: "ExpoPushToken[alice123]" });
+  await call("push", b, { push: "ExpoPushToken[bob123]" });
+  const opened = await call("circleAppeal", c, appeal);
+  assert.equal(mock.mock.calls.length, 2);
+  assert.equal(opened.feed[1].decision, "pending");
+  assert.equal(opened.feed[1].canAppeal, 0);
+  assert.equal(opened.feed[0].kind, "circleAppeal");
+  await call("circleAppeal", c, appeal, 403);
+  const sent = (await call("state", a)).sent[0];
+  assert.equal(sent.challenger, "cleo");
+  assert.equal(sent.appealReason, "Il en reste");
+  assert.equal((await call("state", b)).me.score, 125);
+  const verdict = { name: "bob2", ref: sent.id, refund: true };
+  await call("decide", c, verdict, 403);
+  await call("decide", a, { ...verdict, increase: 25 }, 400);
+  await call("decide", a, verdict);
+  await call("decide", a, verdict, 403);
+  const result = await call("state", b);
+  assert.equal(result.me.score, 100);
+  assert.equal(result.events[0].revoked, 1);
+  await call(
+    "appeal",
+    b,
+    { name: "alice2", ref: result.events[0].id, appealReason: "encore" },
+    400,
+  );
+  await call("circleAppeal", c, { ...appeal, ref: result.feed[0].id }, 403);
+  const debit = await change(-15);
+  await call("circleAppeal", c, { ...appeal, ref: debit.id });
+  const event = (await call("state", b)).events[0];
+  assert.equal(event.challenger, "cleo");
+  await call("decide", a, { ...verdict, ref: event.id });
+  assert.equal((await call("state", b)).me.score, 100);
+  const stale = await change(20);
+  await call("remove", b, { name: "alice2" });
+  await call("circleAppeal", c, { ...appeal, ref: stale.id }, 403);
 });

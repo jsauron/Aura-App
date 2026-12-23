@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Animated,
   Keyboard,
@@ -39,8 +39,6 @@ export function Points(props: Props) {
   const [open, setOpen] = useState(false),
     [sign, setSign] = useState(1),
     [raw, setRaw] = useState("");
-  const width = useRef(0),
-    tick = useRef(-1);
   const max = available(score, sign, limit),
     amount = Number(raw),
     ok = amount > 0 && amount <= max;
@@ -63,23 +61,8 @@ export function Points(props: Props) {
   const close = () => setOpen(false);
   function pick(n: number) {
     setRaw(String(n));
-    if (tick.current !== Math.floor(n / 50)) {
-      tick.current = Math.floor(n / 50);
-      void Haptics.selectionAsync().catch(() => {});
-    }
+    void Haptics.selectionAsync().catch(() => {});
   }
-  function slide(x: number) {
-    if (max > 0 && width.current > 28)
-      pick(
-        1 +
-          Math.round(
-            Math.min(1, Math.max(0, (x - 14) / (width.current - 28))) *
-              (max - 1),
-          ),
-      );
-  }
-  const ratio =
-    max > 1 ? Math.min(1, Math.max(0, (amount - 1) / (max - 1))) : 0;
   const custom = !presets.includes(delta);
   return (
     <>
@@ -126,9 +109,7 @@ export function Points(props: Props) {
               ? Math.sign(delta)
               : -Math.sign(delta);
             setSign(dir);
-            setRaw(
-              String(Math.min(Math.abs(delta), available(score, dir, limit))),
-            );
+            setRaw(custom ? String(Math.abs(delta)) : "");
             setOpen(true);
           }}
           style={{
@@ -247,8 +228,7 @@ export function Points(props: Props) {
                     }}
                     onPress={() => {
                       setSign(dir);
-                      if (amount > available(score, dir, limit))
-                        pick(available(score, dir, limit));
+                      void Haptics.selectionAsync().catch(() => {});
                     }}
                   >
                     <Text
@@ -262,91 +242,47 @@ export function Points(props: Props) {
                   </Pressable>
                 ))}
               </View>
-              <View style={{ ...row, justifyContent: "center" }}>
+              <Text style={{ fontWeight: "600", color: ink }}>
+                Nombre de points · maximum {max}
+              </Text>
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "center",
+                  borderWidth: 1.5,
+                  borderColor: color,
+                  borderRadius: 20,
+                  paddingHorizontal: 20,
+                  backgroundColor: soft,
+                }}
+              >
                 <Text style={{ fontSize: 38, color }}>
                   {sign > 0 ? "+" : "−"}
                 </Text>
                 <TextInput
                   accessibilityLabel="Nombre de points"
+                  autoFocus
                   keyboardType="number-pad"
+                  maxLength={4}
+                  selectionColor={color}
                   selectTextOnFocus
                   value={raw}
-                  onChangeText={(v) => setRaw(v.replace(/[^0-9]/g, ""))}
+                  onChangeText={(v) => {
+                    if (/^[0-9]*$/.test(v)) setRaw(v);
+                  }}
                   placeholder="0"
                   placeholderTextColor={muted}
                   style={{
                     color,
-                    fontSize: 48,
+                    fontSize: 38,
                     fontWeight: "700",
-                    minWidth: 62,
+                    flex: 1,
+                    paddingVertical: 8,
                     maxWidth: "78%",
                     textAlign: "center",
                     fontVariant: ["tabular-nums"],
                   }}
                 />
-              </View>
-              <View
-                accessibilityRole="adjustable"
-                accessibilityLabel="Montant"
-                accessibilityValue={{
-                  min: 1,
-                  max: Math.max(1, max),
-                  now: Math.max(1, Math.min(amount, max)),
-                }}
-                accessibilityActions={[
-                  { name: "increment" },
-                  { name: "decrement" },
-                ]}
-                onAccessibilityAction={(e) =>
-                  pick(
-                    Math.max(
-                      1,
-                      Math.min(
-                        max,
-                        amount +
-                          (e.nativeEvent.actionName === "increment" ? 1 : -1),
-                      ),
-                    ),
-                  )
-                }
-                style={{
-                  height: 44,
-                  justifyContent: "center",
-                  paddingHorizontal: 14,
-                }}
-                onLayout={(e) => (width.current = e.nativeEvent.layout.width)}
-                onStartShouldSetResponder={() => true}
-                onResponderTerminationRequest={() => false}
-                onResponderGrant={(e) => slide(e.nativeEvent.locationX)}
-                onResponderMove={(e) => slide(e.nativeEvent.locationX)}
-              >
-                <View
-                  pointerEvents="none"
-                  style={{ height: 7, borderRadius: 6, backgroundColor: soft }}
-                >
-                  <View
-                    style={{
-                      backgroundColor: color,
-                      width: `${ratio * 100}%`,
-                      borderRadius: 6,
-                      height: 7,
-                    }}
-                  />
-                  <View
-                    style={{
-                      position: "absolute",
-                      left: `${ratio * 100}%`,
-                      marginLeft: -14,
-                      top: -11,
-                      width: 28,
-                      height: 28,
-                      borderRadius: 14,
-                      backgroundColor: "white",
-                      borderWidth: 2,
-                      borderColor: color,
-                    }}
-                  />
-                </View>
               </View>
               <View style={row}>
                 {[

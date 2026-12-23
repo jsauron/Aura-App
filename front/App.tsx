@@ -87,6 +87,8 @@ type State = Extra & {
     decision: string;
     extraDelta?: number | null;
     adjustmentFor?: number | null;
+    revoked?: number;
+    challenger?: string | null;
     appealReason?: string | null;
   }[];
 };
@@ -210,6 +212,8 @@ const labels: Record<string, string> = {
   returned: "Points rendus",
   increased: "Retrait augmenté",
   kept: "Retrait maintenu",
+  confirmed: "Gain maintenu",
+  revoked: "Gain annulé",
   open: "Proposé",
   accepted: "En cours",
   review: "À valider",
@@ -1233,7 +1237,9 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                                 txt("Ma réaction " + e.emoji, 16, ink)}
                               {!!e.appealReason &&
                                 txt(
-                                  "Ma contestation · " + e.appealReason,
+                                  (e.challenger
+                                    ? "Contestation de @" + e.challenger + " · "
+                                    : "Ma contestation · ") + e.appealReason,
                                   16,
                                   ink,
                                 )}
@@ -1253,7 +1259,8 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                                       14,
                                       accent,
                                     )
-                                  : e.delta < 0 &&
+                                  : !e.revoked &&
+                                    e.delta < 0 &&
                                     (appeal?.id === e.id ? (
                                       <>
                                         {txt(
@@ -1402,11 +1409,52 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                             {txt(e.reason)}
                             {!!e.appealReason &&
                               txt(
-                                "Motif de @" + e.name + " · " + e.appealReason,
+                                "Motif de @" +
+                                  (e.challenger || e.name) +
+                                  " · " +
+                                  e.appealReason,
                                 16,
                                 ink,
                               )}
-                            {e.decision === "pending" ? (
+                            {e.decision === "pending" && e.delta > 0 ? (
+                              <>
+                                {txt("Gain contesté")}
+                                {btn(
+                                  "Maintenir le gain · +" + e.delta,
+                                  () =>
+                                    call("decide", {
+                                      ref: e.id,
+                                      name: e.name,
+                                      refund: false,
+                                    }),
+                                  true,
+                                )}
+                                {btn("Annuler le gain · −" + e.delta, () =>
+                                  Alert.alert(
+                                    "Annuler ce gain ?",
+                                    "Cela retirera " +
+                                      e.delta +
+                                      " points à @" +
+                                      e.name +
+                                      ".",
+                                    [
+                                      { text: "Retour", style: "cancel" },
+                                      {
+                                        text: "Annuler le gain",
+                                        style: "destructive",
+                                        onPress: () => {
+                                          void call("decide", {
+                                            ref: e.id,
+                                            name: e.name,
+                                            refund: true,
+                                          });
+                                        },
+                                      },
+                                    ],
+                                  ),
+                                )}
+                              </>
+                            ) : e.decision === "pending" ? (
                               <>
                                 {txt("Retrait contesté")}
                                 {increase?.id === e.id && remaining(e) > 0 ? (

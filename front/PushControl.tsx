@@ -1,13 +1,5 @@
 import React, { useEffect, useState } from "react";
-import {
-  Alert,
-  AppState,
-  Linking,
-  Pressable,
-  Switch,
-  Text,
-  View,
-} from "react-native";
+import { Alert, AppState, Linking, Switch, Text, View } from "react-native";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 
@@ -45,7 +37,8 @@ export function PushControl({ enabled, busy, ink, muted, call }: Props) {
     setSaving(true);
     try {
       if (!on) {
-        await call("push", { push: null });
+        if (enabled === undefined) await Linking.openSettings();
+        else await call("push", { push: null });
         return;
       }
       const projectId =
@@ -90,28 +83,16 @@ export function PushControl({ enabled, busy, ink, muted, call }: Props) {
         <Text style={{ color: ink, fontWeight: "600", fontSize: 16, flex: 1 }}>
           Notifications
         </Text>
-        {enabled === undefined ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || saving || granted === null}
-            onPress={() => toggle(true)}
-          >
-            <Text style={{ color: ink, fontWeight: "600", padding: 10 }}>
-              Activer
-            </Text>
-          </Pressable>
-        ) : (
-          <Switch
-            accessibilityLabel="Notifications sur cet appareil"
-            disabled={busy || saving || granted === null}
-            value={!!enabled && !!granted}
-            onValueChange={toggle}
-          />
-        )}
+        <Switch
+          accessibilityLabel="Notifications sur cet appareil"
+          disabled={busy || saving || granted === null}
+          value={!!granted && (enabled ?? true)}
+          onValueChange={toggle}
+        />
       </View>
       <Text style={{ color: muted, fontSize: 13, lineHeight: 18 }}>
         {enabled === undefined
-          ? "Pour les couper, utilise les réglages de ton iPhone."
+          ? "Autorisation iPhone · la désactivation ouvre Réglages. Le test nécessite la mise à jour du serveur."
           : saving
             ? "Synchronisation…"
             : enabled && granted

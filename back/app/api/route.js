@@ -1,4 +1,10 @@
-import { feedSchema, readFeed, interact, publish } from "./feed.js";
+import {
+  circleAppeal,
+  feedSchema,
+  readFeed,
+  interact,
+  publish,
+} from "./feed.js";
 import { friendHistory } from "./history.js";
 import { createClient } from "@libsql/client";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -129,11 +135,11 @@ async function state(id, sessionToken) {
     id,
   );
   const events = await all(
-    `SELECT e.id,name,e.delta,e.reason,e.at,emoji,decision,appealReason, i.original AS adjustmentFor, extra.delta AS extraDelta FROM events e JOIN users ON e.actor=users.id LEFT JOIN feedback ON eid=e.id LEFT JOIN increases i ON i.adjustment=e.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.target=? ORDER BY e.id DESC LIMIT 100`,
+    `SELECT e.id,name,(SELECT u.name FROM circleAppeals c JOIN users u ON u.id=c.challenger WHERE c.event=e.id) AS challenger,e.delta,e.reason,e.at,emoji,decision,appealReason, EXISTS(SELECT 1 FROM posts WHERE eid=e.id AND kind='revoked') AS revoked, i.original AS adjustmentFor, extra.delta AS extraDelta FROM events e JOIN users ON e.actor=users.id LEFT JOIN feedback ON eid=e.id LEFT JOIN increases i ON i.adjustment=e.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.target=? ORDER BY e.id DESC LIMIT 100`,
     id,
   );
   const sent = await all(
-    `SELECT e.id,name,e.delta,e.reason,emoji,decision,appealReason,extra.delta AS extraDelta,extra.reason AS extraReason FROM feedback JOIN events e ON eid=e.id JOIN users ON e.target=users.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
+    `SELECT e.id,name,(SELECT u.name FROM circleAppeals c JOIN users u ON u.id=c.challenger WHERE c.event=e.id) AS challenger,e.delta,e.reason,emoji,decision,appealReason,extra.delta AS extraDelta,extra.reason AS extraReason FROM feedback JOIN events e ON eid=e.id JOIN users ON e.target=users.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
     id,
   );
   const quests = await all(
@@ -322,6 +328,35 @@ async function social(b, id, target, actor) {
       "Décision indisponible",
       403,
     );
+    if (e.delta > 0) {
+      check(
+        b.increase === undefined && typeof b.refund === "boolean",
+        "Choisis de maintenir ou d’annuler ce gain.",
+      );
+      const decision = b.refund ? "revoked" : "confirmed";
+      const adjustment = b.refund
+        ? await award(-e.delta, "Gain annulé · " + e.reason)
+        : null;
+      await publish(
+        { one, run },
+        id,
+        target,
+        decision,
+        "Gain initial de " + e.delta + " points",
+        b.refund ? -e.delta : null,
+        adjustment,
+      );
+      await run("UPDATE feedback SET decision=? WHERE eid=?", decision, ref);
+      return [
+        "⚖️ @" +
+          actor +
+          (b.refund ? " annule" : " maintient") +
+          " ton gain de " +
+          e.delta +
+          " points",
+        e.reason,
+      ];
+    }
     if (b.increase !== undefined) {
       const reason = typeof b.reason === "string" ? b.reason.trim() : "";
       const total = -e.delta + b.increase;
@@ -400,6 +435,7 @@ async function social(b, id, target, actor) {
     action === "appeal" &&
       e.delta < 0 &&
       !e.decision &&
+      !(await one("SELECT 1 FROM posts WHERE eid=? AND kind='revoked'", ref)) &&
       !(await one("SELECT 1 FROM increases WHERE adjustment=?", ref)),
     "Contestation indisponible",
   );
@@ -515,6 +551,22 @@ export async function POST(req) {
       )
     )?.uid;
     check(id, "Reconnecte-toi", 401);
+    if (action === "circleAppeal") {
+      const p = await withTx(() => circleAppeal({ one, run, check }, id, b));
+      const title =
+        "⚖️ @" +
+        p.challenger +
+        " conteste " +
+        (p.amount > 0 ? "+" : "") +
+        p.amount +
+        " d’aura";
+      await Promise.all(
+        [p.actor, p.target].map((uid) =>
+          notify(uid, title, b.appealReason.trim()),
+        ),
+      );
+      return json(await state(id, token));
+    }
     if (action === "comment" || action === "feedReact") {
       await withTx(() => interact({ one, run, check }, id, b, validateEmoji));
       return json(await state(id, token));

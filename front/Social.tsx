@@ -22,6 +22,8 @@ export type Post = {
   body: string;
   amount: number | null;
   milestones: string[];
+  canAppeal?: number;
+  decision?: string | null;
   reactions: { name: string; emoji: string }[];
   comments: { name: string; body: string; at: number }[];
 };
@@ -42,6 +44,9 @@ const row = {
 const titles: Record<string, string> = {
   change: "Points d’aura",
   appeal: "⚖️ Retrait contesté",
+  circleAppeal: "⚖️ Contestation du cercle",
+  confirmed: "Gain maintenu",
+  revoked: "Gain annulé",
   increased: "Retrait augmenté",
   kept: "Retrait maintenu",
   returned: "Points rendus",
@@ -81,6 +86,8 @@ function Card({
   me: string;
   person: (id: number, name: string) => React.ReactNode;
 }) {
+  const [appealing, setAppealing] = useState(false);
+  const [reason, setReason] = useState("");
   const [thread, toggle] = useState(false),
     [draft, write] = useState(""),
     [custom, choose] = useState(false),
@@ -97,7 +104,10 @@ function Card({
   }, [opacity]);
   const positive = (p.amount ?? 0) > 0;
   const color =
-    p.kind === "challenge" || p.kind === "appeal" || !p.amount
+    p.kind === "challenge" ||
+    p.kind === "appeal" ||
+    p.kind === "circleAppeal" ||
+    !p.amount
       ? accent
       : positive
         ? dark
@@ -178,7 +188,7 @@ function Card({
             <Text style={{ color, fontSize: 21, fontWeight: "800" }}>
               {p.kind === "challenge"
                 ? "À gagner · "
-                : p.kind === "appeal"
+                : p.kind === "appeal" || p.kind === "circleAppeal"
                   ? "En jeu · "
                   : ""}
               {positive ? "+" : ""}
@@ -188,6 +198,88 @@ function Card({
           <Text style={{ color: ink, fontSize: 17, lineHeight: 23 }}>
             {p.body}
           </Text>
+          {p.decision && (
+            <Text style={{ color: accent, fontWeight: "600" }}>
+              {p.decision === "pending"
+                ? "⚖️ Contestation en cours"
+                : titles[p.decision]}
+            </Text>
+          )}
+          {!!p.canAppeal &&
+            (appealing ? (
+              <View style={{ gap: 10 }}>
+                <Text style={{ color: ink, fontWeight: "600" }}>
+                  Raison de la contestation
+                </Text>
+                <Text style={{ color: muted }}>
+                  Ton pseudo et ton motif seront visibles dans le fil des amis
+                  communs. @{p.author} prendra la décision.
+                </Text>
+                <TextInput
+                  accessibilityLabel="Raison de la contestation"
+                  placeholder="Pourquoi contestes-tu ce geste ?"
+                  placeholderTextColor={muted}
+                  multiline
+                  maxLength={280}
+                  autoFocus
+                  value={reason}
+                  onChangeText={setReason}
+                  style={{
+                    ...input,
+                    flex: undefined,
+                    minHeight: 78,
+                    textAlignVertical: "top",
+                  }}
+                />
+                <View style={row}>
+                  <Pressable
+                    accessibilityRole="button"
+                    style={pill}
+                    disabled={busy}
+                    onPress={() => {
+                      setAppealing(false);
+                      setReason("");
+                    }}
+                  >
+                    <Text style={{ color: ink }}>Annuler</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    style={{
+                      ...pill,
+                      opacity: busy || !reason.trim() ? 0.45 : 1,
+                    }}
+                    disabled={busy || !reason.trim()}
+                    onPress={async () => {
+                      if (
+                        await call("circleAppeal", {
+                          ref: p.id,
+                          appealReason: reason.trim(),
+                        })
+                      ) {
+                        setAppealing(false);
+                        setReason("");
+                      }
+                    }}
+                  >
+                    <Text style={{ color: accent, fontWeight: "700" }}>
+                      Envoyer
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                style={{ ...pill, alignSelf: "flex-start" }}
+                disabled={busy}
+                onPress={() => setAppealing(true)}
+              >
+                <Text style={{ color: accent, fontWeight: "600" }}>
+                  ⚖️ Contester {positive ? "ce gain" : "ce retrait"}
+                </Text>
+              </Pressable>
+            ))}
           {p.milestones.map((m) => (
             <Text key={m} style={{ color: accent, fontWeight: "700" }}>
               @{p.recipient} · {m}
