@@ -531,6 +531,18 @@ test("Médias privés sur les points et les commentaires", async () => {
     await call("photo", c, { ref }, 403);
     await call("photo", "", { ref }, 401);
   }
+  // Un ami commun perd aussi l’accès aux fichiers déjà référencés.
+  for (const [token, name] of [
+    [a, "media_a"],
+    [b, "media_b"],
+  ]) {
+    await call("invite", c, { name });
+    await call("accept", token, { name: "media_c" });
+  }
+  const refs = [post.media, comment.media].map((m) => Number(m.split(":")[1]));
+  for (const ref of refs) await call("photo", c, { ref });
+  await call("remove", c, { name: "media_b" });
+  for (const ref of refs) await call("photo", c, { ref }, 403);
   const gif = await call("change", a, {
     ...change,
     delta: -10,
