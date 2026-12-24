@@ -1,6 +1,9 @@
+import * as Library from "expo-image-picker";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import type { Comment } from "./CommentReactions";
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Alert,
   ActivityIndicator,
   FlatList,
   Image,
@@ -231,6 +234,228 @@ function Picker({
   );
 }
 
+export const MediaContext = React.createContext({
+  enabled: false,
+  api: "",
+  getToken: (): string => "",
+});
+export type Attachment = { gif: Gif } | { photo: string } | null;
+export function attachmentData(value: Attachment) {
+  return value && "gif" in value ? { gif: value.gif.id } : value;
+}
+
+function MediaButton({
+  label,
+  press,
+  busy,
+  color,
+}: {
+  label: string;
+  press: () => void;
+  busy: boolean;
+  color: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={busy}
+      onPress={press}
+      style={{
+        minHeight: 44,
+        justifyContent: "center",
+        paddingHorizontal: 14,
+        borderRadius: 18,
+        backgroundColor: "#9485cf21",
+      }}
+    >
+      <Text style={{ fontWeight: "700", color: color }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function MediaPicker({
+  value,
+  preparing,
+  choose,
+  busy,
+  ...theme
+}: Theme & {
+  value: Attachment;
+  preparing: (v: boolean) => void;
+  choose: (v: Attachment) => void;
+  busy: boolean;
+}) {
+  const { enabled } = React.useContext(MediaContext);
+  const [open, show] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const current = useRef(true);
+  useEffect(() => {
+    current.current = true;
+    return () => {
+      current.current = false;
+      preparing(false);
+    };
+  }, [preparing]);
+  async function selectPhoto() {
+    Keyboard.dismiss();
+    setLoading(true);
+    preparing(true);
+    try {
+      const result = await Library.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+      });
+      if (result.canceled || !current.current) return;
+      const { uri, width, height } = result.assets[0];
+      const longest = Math.max(width, height);
+      const size = Math.min(longest || 960, 960);
+      const img = await manipulateAsync(
+        uri,
+        [{ resize: width > height ? { width: size } : { height: size } }],
+        { format: SaveFormat.JPEG, compress: 0.68, base64: true },
+      );
+      if (!img.base64 || img.base64.length > 700000) throw Error();
+      if (current.current) choose({ photo: img.base64 });
+    } catch {
+      if (current.current)
+        Alert.alert(
+          "Photo illisible ou trop grande",
+          "Essaie une autre photo.",
+        );
+    } finally {
+      if (current.current) {
+        setLoading(false);
+        preparing(false);
+      }
+    }
+  }
+  const buttonProps = { busy: busy || loading, color: theme.accent };
+  if (!enabled && !configured) return null;
+  return (
+    <View style={row}>
+      {value ? (
+        <>
+          <Image
+            source={
+              "gif" in value
+                ? value.gif.image
+                : { uri: "data:image/jpeg;base64," + value.photo }
+            }
+            resizeMode="contain"
+            accessibilityLabel="Aperçu de la pièce jointe"
+            style={{ width: 144, height: 108, borderRadius: 14 }}
+          />
+          <MediaButton
+            {...buttonProps}
+            label="Retirer"
+            press={() => choose(null)}
+          />
+        </>
+      ) : loading ? (
+        <ActivityIndicator color={theme.accent} />
+      ) : (
+        <>
+          {enabled && (
+            <MediaButton {...buttonProps} label="Photo" press={selectPhoto} />
+          )}
+          {configured && (
+            <MediaButton
+              {...buttonProps}
+              label="GIF"
+              press={() => {
+                Keyboard.dismiss();
+                show(true);
+              }}
+            />
+          )}
+        </>
+      )}
+      {open && (
+        <Picker
+          {...theme}
+          close={() => show(false)}
+          select={(gif) => {
+            choose({ gif });
+            show(false);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+export function Media({ media, ink }: { media?: string | null; ink: string }) {
+  return media ? <MediaItem key={media} media={media} ink={ink} /> : null;
+}
+function MediaItem({ media, ink }: { media: string; ink: string }) {
+  const { api, getToken } = React.useContext(MediaContext);
+  const photo = media.startsWith("photo:");
+  const { current, reload } = useResults(photo ? "" : media);
+  const [uri, setUri] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  async function load() {
+    setLoading(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(api, {
+        method: "POST",
+        headers: {
+          Authorization: getToken(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "photo", ref: Number(media.slice(6)) }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      setUri("data:image/jpeg;base64," + data.photo);
+    } catch {
+      setError(true);
+    } finally {
+      clearTimeout(timer);
+      setLoading(false);
+    }
+  }
+  const gif = current?.gifs[0];
+  if (loading || (!photo && configured && !current))
+    return <ActivityIndicator color={ink} />;
+  if (!photo && !configured)
+    return <Text style={{ color: ink }}>GIF indisponible</Text>;
+  if (!gif && !uri)
+    return (
+      <Pressable
+        accessibilityRole="button"
+        onPress={photo ? load : reload}
+        style={{ backgroundColor: "#9485cf21", borderRadius: 16, padding: 14 }}
+      >
+        <Text style={{ color: ink, fontWeight: "600" }}>
+          {photo
+            ? error
+              ? "Réessayer de charger la photo"
+              : "📷  Voir la photo"
+            : "Réessayer de charger le GIF"}
+        </Text>
+      </Pressable>
+    );
+  return (
+    <>
+      <Image
+        accessibilityLabel={gif?.title ?? "Photo jointe"}
+        source={gif?.image ?? { uri }}
+        resizeMode="contain"
+        style={{
+          width: "100%",
+          height: 220,
+          borderRadius: 16,
+          backgroundColor: "#9485cf15",
+        }}
+      />
+      {gif && brand}
+    </>
+  );
+}
+
 export function CommentBox({
   visible,
   busy,
@@ -239,34 +464,26 @@ export function CommentBox({
 }: Theme & {
   visible: boolean;
   busy: boolean;
-  send: (body: string) => Promise<boolean>;
+  send: (body: string, media?: { photo: string }) => Promise<boolean>;
 }) {
-  const [open, show] = useState(false),
-    [gif, setGif] = useState<Gif | null>(null),
-    [draft, write] = useState("");
+  const [attachment, setAttachment] = useState<Attachment>(null);
+  const [draft, write] = useState("");
+  const [preparing, setPreparing] = useState(false);
   if (!visible) return null;
   const { ink, accent, muted } = theme;
+  const gif = attachment && "gif" in attachment ? attachment.gif : null;
+  const photo = attachment && "photo" in attachment ? attachment : undefined;
   const body = encode(gif, draft);
-  const valid = !!body && body.length <= 280 && !busy;
+  const valid = !preparing && !!(body || photo) && body.length <= 280 && !busy;
   return (
     <View style={{ gap: 6 }}>
-      {gif && (
-        <View style={row}>
-          <Image
-            accessibilityLabel={gif.title}
-            source={gif.image}
-            resizeMode="contain"
-            style={{ width: 145, height: 108, borderRadius: 14 }}
-          />
-          <Pressable
-            disabled={busy}
-            onPress={() => setGif(null)}
-            style={{ padding: 10 }}
-          >
-            <Text style={{ color: accent }}>Retirer le GIF</Text>
-          </Pressable>
-        </View>
-      )}
+      <MediaPicker
+        {...theme}
+        busy={busy}
+        preparing={setPreparing}
+        value={attachment}
+        choose={setAttachment}
+      />
       <View style={row}>
         <View
           style={{
@@ -294,46 +511,15 @@ export function CommentBox({
             onChangeText={write}
             editable={!busy}
           />
-          {configured && (
-            <Pressable
-              accessibilityLabel="Ajouter un GIF"
-              accessibilityRole="button"
-              disabled={busy}
-              style={{
-                paddingHorizontal: 10,
-                minHeight: 44,
-                justifyContent: "center",
-              }}
-              onPress={() => {
-                Keyboard.dismiss();
-                show(true);
-              }}
-            >
-              <Text
-                style={{
-                  fontWeight: "800",
-                  fontSize: 13,
-                  color: accent,
-                  borderColor: accent,
-                  borderWidth: 1.6,
-                  borderRadius: 6,
-                  paddingHorizontal: 4,
-                  paddingVertical: 2,
-                }}
-              >
-                GIF
-              </Text>
-            </Pressable>
-          )}
         </View>
         <Pressable
           accessibilityRole="button"
           style={{ minHeight: 44, justifyContent: "center" }}
           disabled={!valid}
           onPress={async () => {
-            if (valid && (await send(body))) {
+            if (valid && (await send(body, photo))) {
               if (gif) ping(gif, "onsent");
-              setGif(null);
+              setAttachment(null);
               write("");
             }
           }}
@@ -348,16 +534,6 @@ export function CommentBox({
           Raccourcis la légende de {body.length - 280} caractères pour inclure
           le GIF.
         </Text>
-      )}
-      {open && (
-        <Picker
-          {...theme}
-          close={() => show(false)}
-          select={(g) => {
-            setGif(g);
-            show(false);
-          }}
-        />
       )}
     </View>
   );
@@ -408,7 +584,8 @@ export function Thread({
                   : "GIF indisponible"}
               </Text>
             ) : null}
-            {!!c.text && (
+            <Media ink={ink} media={c.media} />
+            {!!c.text && !(c.media && c.text === "📷 Photo") && (
               <Text style={{ color: ink, fontSize: 16 }}>{c.text}</Text>
             )}
             {renderReactions(c)}

@@ -1,3 +1,11 @@
+import {
+  Media,
+  MediaContext,
+  MediaPicker,
+  attachmentData,
+  type Attachment,
+} from "./GifComments";
+import { ping } from "./commentGifs";
 import { Points, Burst, available } from "./Points";
 import { IconControl, useAuraIcon } from "./AuraIcon";
 import * as Haptics from "expo-haptics";
@@ -68,10 +76,12 @@ type FriendHistory = {
     at: number;
     score: number;
     delta: number;
+    media?: string | null;
     reason: string | null;
   }[];
 };
 type State = Extra & {
+  supportsMedia?: boolean;
   maxChange?: number;
   pushEnabled?: boolean;
   feed?: Post[];
@@ -80,6 +90,7 @@ type State = Extra & {
   events: {
     id: number;
     name: string;
+    media?: string | null;
     reason: string;
     at: number;
     delta: number;
@@ -202,7 +213,15 @@ export default function App() {
           retry={session.restore}
         />
       ) : (
-        <Home key={session.data?.me.id ?? "guest"} session={session} />
+        <MediaContext.Provider
+          value={{
+            enabled: !!session.data?.supportsMedia,
+            api,
+            getToken: session.getToken,
+          }}
+        >
+          <Home key={session.data?.me.id ?? "guest"} session={session} />
+        </MediaContext.Provider>
       )}
     </SafeAreaProvider>
   );
@@ -412,6 +431,7 @@ function useSession() {
     };
   }, [call, opening]);
   return {
+    getToken: () => token.current,
     opening,
     preview,
     restore: () => {
@@ -459,6 +479,8 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
     return () => transition.stop();
   }, [fade]);
   const [activity, tab] = useState<"Feed" | "Moi" | "À traiter">("Feed");
+  const [preparing, setPreparing] = useState(false);
+  const [attachment, setAttachment] = useState<Attachment>(null);
   const [manage, setManage] = useState(false);
   const [burst, setBurst] = useState(0);
   const clearBurst = React.useCallback(() => setBurst(0), []);
@@ -631,7 +653,16 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
         "Choisis un montant compatible avec la jauge de @" + f.name + ".",
       );
     const send = async () => {
-      if (await call("change", { name: f.name, reason: note, delta })) {
+      if (
+        await call("change", {
+          name: f.name,
+          reason: note,
+          delta,
+          media: attachmentData(attachment),
+        })
+      ) {
+        if (attachment && "gif" in attachment) ping(attachment.gif, "onsent");
+        setAttachment(null);
         S(0);
         R("");
         if (Math.abs(delta) >= 500) setBurst(delta);
@@ -838,6 +869,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                         </View>
                       </View>
                       {e.reason !== null && txt("Toi · " + e.reason)}
+                      <Media media={e.media} ink={ink} />
                       {txt(new Date(e.at).toLocaleString("fr-FR"), 13, muted)}
                     </>,
                   )
@@ -1022,6 +1054,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                           if (f.id === me.id) myHistory();
                           else {
                             S(target === f ? 0 : f.id);
+                            setAttachment(null);
                             R("");
                             D(f.score > 980 ? -20 : 20);
                           }
@@ -1057,10 +1090,20 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                             dark={dark}
                           />
                           {field("Justification", reason, R)}
+                          {data.supportsMedia && (
+                            <MediaPicker
+                              key={f.id}
+                              {...socialProps}
+                              preparing={setPreparing}
+                              value={attachment}
+                              choose={setAttachment}
+                            />
+                          )}
                           {data.feed &&
                             txt("Visible par vos amis en commun.", 13, muted)}
-                          {Math.abs(delta) <=
-                            available(f.score, delta, limit) &&
+                          {!preparing &&
+                            Math.abs(delta) <=
+                              available(f.score, delta, limit) &&
                             btn(
                               "Envoyer " + signed(delta) + " points",
                               () => sendPoints(f),
@@ -1174,6 +1217,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                                 {txt("@" + e.name)}
                               </View>
                               {txt(e.reason)}
+                              <Media media={e.media} ink={ink} />
                               <View
                                 style={{ ...row, gap: 5, flexWrap: "wrap" }}
                               >
@@ -1407,6 +1451,7 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                               true,
                             )}
                             {txt(e.reason)}
+                            <Media media={e.media} ink={ink} />
                             {!!e.appealReason &&
                               txt(
                                 "Motif de @" +

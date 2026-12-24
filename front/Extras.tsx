@@ -46,6 +46,7 @@ export type Extra = {
     challenger?: string | null;
     appealReason?: string | null;
     emoji: string;
+    media?: string | null;
     reason: string;
     delta: number;
   }[];
