@@ -6,6 +6,7 @@ export type Comment = {
   name: string;
   body: string;
   at: number;
+  media?: string | null;
   commentId?: number;
   reactions?: Reaction[];
 };

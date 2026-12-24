@@ -1,5 +1,8 @@
+import { attach } from "./media.js";
 // A separate ledger keeps previously private reasons out of the shared feed.
 export const feedSchema = [
+  "CREATE TABLE IF NOT EXISTS media(id INTEGER PRIMARY KEY, event INTEGER UNIQUE, comment INTEGER UNIQUE, gif TEXT, photo BLOB)",
+  "CREATE VIEW IF NOT EXISTS mediaRefs AS SELECT event,comment,coalesce(gif,'photo:'||id) AS media FROM media",
   "CREATE TABLE IF NOT EXISTS circleAppeals(event INTEGER PRIMARY KEY, challenger INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY, actor INTEGER, target INTEGER, kind TEXT, body TEXT, amount INTEGER, at INTEGER, eid INTEGER UNIQUE, milestones TEXT)",
   "CREATE TABLE IF NOT EXISTS reactions(post INTEGER, uid INTEGER, emoji TEXT, PRIMARY KEY(post,uid))",
@@ -65,13 +68,13 @@ export async function readFeed(all, id) {
   return all(
     visible +
       `
- SELECT p.id,p.actor,p.target,a.name AS author,b.name AS recipient,p.kind,p.body,p.amount,p.at,p.milestones,f.decision, (${contestable}) AS canAppeal,
+ SELECT p.id,(SELECT media FROM mediaRefs WHERE event=p.eid) AS media,p.actor,p.target,a.name AS author,b.name AS recipient,p.kind,p.body,p.amount,p.at,p.milestones,f.decision, (${contestable}) AS canAppeal,
  (SELECT json_group_array(json_object('name',u.name,'emoji',r.emoji))
   FROM reactions r JOIN users u ON u.id=r.uid WHERE r.post=p.id) AS reactions,
- (SELECT json_group_array(json_object('commentId',thread.id,'name',thread.name,'body',thread.body,'at',thread.at,
+ (SELECT json_group_array(json_object('commentId',thread.id,'name',thread.name,'media',thread.media,'body',thread.body,'at',thread.at,
  'reactions',(SELECT json_group_array(json_object('name',viewer.name,'emoji',cr.emoji))
  FROM commentReactions cr JOIN users viewer ON viewer.id=cr.uid WHERE cr.commentId=thread.id)))
- FROM (SELECT c.id,u.name,c.body,c.at FROM comments c JOIN users u ON u.id=c.uid
+ FROM (SELECT c.id,(SELECT media FROM mediaRefs WHERE comment=c.id) AS media,u.name,c.body,c.at FROM comments c JOIN users u ON u.id=c.uid
  WHERE c.post=p.id ORDER BY c.id DESC LIMIT 50) thread) AS comments
  FROM visible p LEFT JOIN feedback f ON f.eid=p.eid JOIN users a ON a.id=p.actor JOIN users b ON b.id=p.target
  ORDER BY p.at DESC,p.id DESC LIMIT 50`,
@@ -86,7 +89,27 @@ export async function readFeed(all, id) {
   );
 }
 
-export async function interact({ one, run, check }, id, b, validateEmoji) {
+export async function readPhoto(one, id, ref) {
+  return one(
+    visible +
+      `
+    SELECT m.photo FROM media m
+    LEFT JOIN comments c ON c.id=m.comment
+    WHERE m.id=?2 AND m.photo IS NOT NULL AND EXISTS (
+      SELECT 1 FROM visible p WHERE p.id=c.post OR p.eid=m.event
+    )`,
+    id,
+    ref,
+  );
+}
+
+export async function interact(
+  { one, run, check },
+  id,
+  b,
+  validateEmoji,
+  media,
+) {
   check(Number.isSafeInteger(b.ref), "Référence invalide");
   const post = await one(
     visible + " SELECT * FROM visible WHERE id=?2",
@@ -123,18 +146,23 @@ export async function interact({ one, run, check }, id, b, validateEmoji) {
     return;
   }
   if (b.action === "comment") {
-    const body = typeof b.body === "string" && b.body.trim();
+    const body = typeof b.body === "string" ? b.body.trim() : "";
     check(
-      body && body.length <= 280,
+      !media || !body.startsWith("[GIF GIPHY "),
+      "Un seul média par commentaire",
+    );
+    check(
+      (body || media) && body.length <= 280,
       "Écris un commentaire de 1 à 280 caractères.",
     );
-    await run(
+    const result = await run(
       "INSERT INTO comments(post,uid,body,at) VALUES(?,?,?,?)",
       post.id,
       id,
-      body,
+      body || "📷 Photo",
       Date.now(),
     );
+    await attach(run, media, null, result.lastInsertRowid);
   } else {
     validateEmoji(b.emoji);
     await run(

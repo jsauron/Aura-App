@@ -1,7 +1,9 @@
+import { prepareMedia, attach } from "./media.js";
 import {
   circleAppeal,
   feedSchema,
   readFeed,
+  readPhoto,
   interact,
   publish,
 } from "./feed.js";
@@ -135,11 +137,11 @@ async function state(id, sessionToken) {
     id,
   );
   const events = await all(
-    `SELECT e.id,name,(SELECT u.name FROM circleAppeals c JOIN users u ON u.id=c.challenger WHERE c.event=e.id) AS challenger,e.delta,e.reason,e.at,emoji,decision,appealReason, EXISTS(SELECT 1 FROM posts WHERE eid=e.id AND kind='revoked') AS revoked, i.original AS adjustmentFor, extra.delta AS extraDelta FROM events e JOIN users ON e.actor=users.id LEFT JOIN feedback ON eid=e.id LEFT JOIN increases i ON i.adjustment=e.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.target=? ORDER BY e.id DESC LIMIT 100`,
+    `SELECT e.id,(SELECT media FROM mediaRefs WHERE event=e.id) AS media,name,(SELECT u.name FROM circleAppeals c JOIN users u ON u.id=c.challenger WHERE c.event=e.id) AS challenger,e.delta,e.reason,e.at,emoji,decision,appealReason, EXISTS(SELECT 1 FROM posts WHERE eid=e.id AND kind='revoked') AS revoked, i.original AS adjustmentFor, extra.delta AS extraDelta FROM events e JOIN users ON e.actor=users.id LEFT JOIN feedback ON eid=e.id LEFT JOIN increases i ON i.adjustment=e.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.target=? ORDER BY e.id DESC LIMIT 100`,
     id,
   );
   const sent = await all(
-    `SELECT e.id,name,(SELECT u.name FROM circleAppeals c JOIN users u ON u.id=c.challenger WHERE c.event=e.id) AS challenger,e.delta,e.reason,emoji,decision,appealReason,extra.delta AS extraDelta,extra.reason AS extraReason FROM feedback JOIN events e ON eid=e.id JOIN users ON e.target=users.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
+    `SELECT e.id,(SELECT media FROM mediaRefs WHERE event=e.id) AS media,name,(SELECT u.name FROM circleAppeals c JOIN users u ON u.id=c.challenger WHERE c.event=e.id) AS challenger,e.delta,e.reason,emoji,decision,appealReason,extra.delta AS extraDelta,extra.reason AS extraReason FROM feedback JOIN events e ON eid=e.id JOIN users ON e.target=users.id LEFT JOIN increases inc ON inc.original=e.id LEFT JOIN events extra ON extra.id=inc.adjustment WHERE e.actor=? ORDER BY decision='pending' DESC,e.id DESC LIMIT 100`,
     id,
   );
   const quests = await all(
@@ -198,6 +200,7 @@ async function state(id, sessionToken) {
   return {
     me,
     maxChange,
+    supportsMedia: true,
     pushEnabled: !!(await one(
       "SELECT 1 FROM sessions WHERE uid=? AND token=? AND push IS NOT NULL AND expires>?",
       id,
@@ -551,6 +554,12 @@ export async function POST(req) {
       )
     )?.uid;
     check(id, "Reconnecte-toi", 401);
+    if (action === "photo") {
+      check(Number.isSafeInteger(b.ref), "Photo invalide");
+      const row = await readPhoto(one, id, b.ref);
+      check(row, "Photo indisponible", 403);
+      return json({ photo: Buffer.from(row.photo).toString("base64") });
+    }
     if (action === "circleAppeal") {
       const p = await withTx(() => circleAppeal({ one, run, check }, id, b));
       const title =
@@ -568,7 +577,12 @@ export async function POST(req) {
       return json(await state(id, token));
     }
     if (["comment", "feedReact", "commentReact"].includes(action)) {
-      await withTx(() => interact({ one, run, check }, id, b, validateEmoji));
+      const media =
+        action === "comment" ? await prepareMedia(b.media, check) : null;
+      check(!media?.gif, "Utilise le sélecteur GIF des commentaires");
+      await withTx(() =>
+        interact({ one, run, check }, id, b, validateEmoji, media),
+      );
       return json(await state(id, token));
     }
     if (action === "friendHistory") {
@@ -673,6 +687,7 @@ export async function POST(req) {
             Math.abs(delta) <= maxChange,
           "Choisis entre 1 et 1 000 points",
         );
+        const media = await prepareMedia(b.media, check);
         await withTx(async () => {
           check(
             await one(
@@ -704,6 +719,7 @@ export async function POST(req) {
             reason,
             Date.now(),
           );
+          await attach(run, media, event.lastInsertRowid, null);
           await publish(
             { one, run },
             id,

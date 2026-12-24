@@ -1,5 +1,5 @@
 import { CommentReactions, type Comment } from "./CommentReactions";
-import { CommentBox, Thread } from "./GifComments";
+import { CommentBox, Thread, Media } from "./GifComments";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -21,6 +21,7 @@ export type Post = {
   author: string;
   recipient: string;
   kind: string;
+  media?: string | null;
   body: string;
   amount: number | null;
   milestones: string[];
@@ -199,6 +200,7 @@ function Card({
           <Text style={{ color: ink, fontSize: 17, lineHeight: 23 }}>
             {p.body}
           </Text>
+          <Media media={p.media} ink={ink} />
           {p.decision && (
             <Text style={{ color: accent, fontWeight: "600" }}>
               {p.decision === "pending"
@@ -409,7 +411,7 @@ function Card({
             muted={muted}
             accent={accent}
             dark={dark}
-            send={(body) => call("comment", { ref: p.id, body })}
+            send={(body, media) => call("comment", { ref: p.id, body, media })}
           />
         </View>
       </BlurView>

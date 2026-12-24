@@ -481,3 +481,61 @@ test("Réactions sur les commentaires texte et GIF, indépendantes du post", asy
   await call("remove", a, { name: "iris" });
   await call("commentReact", c, request, 403);
 });
+
+test("Médias privés sur les points et les commentaires", async () => {
+  const sharp = (await import("sharp")).default;
+  const photo = (
+    await sharp({
+      create: { width: 20, height: 15, channels: 3, background: "red" },
+    })
+      .jpeg()
+      .toBuffer()
+  ).toString("base64");
+  const register = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🦊" }))
+      .token;
+  const a = await register("media_a"),
+    b = await register("media_b"),
+    c = await register("media_c");
+  await call("invite", a, { name: "media_b" });
+  await call("accept", b, { name: "media_a" });
+  const change = { name: "media_b", reason: "Bravo", delta: 25 };
+  for (const media of [
+    { gif: "https://test" },
+    { photo: "/9j/bad" },
+    { gif: "abc", photo },
+  ])
+    await call("change", a, { ...change, media }, 400);
+  await call("change", a, { ...change, reason: "", media: { photo } }, 400);
+  const post = (await call("change", a, { ...change, media: { photo } }))
+    .feed[0];
+  assert.match(post.media, /^photo:\d+$/);
+  const state = await call("state", b);
+  assert.equal(state.me.score, 125);
+  assert.equal(state.events[0].media, post.media);
+  assert.equal(
+    (await call("friendHistory", a, { name: "media_b" })).history.events[0]
+      .media,
+    post.media,
+  );
+  const result = await call("comment", b, {
+    ref: post.id,
+    body: "",
+    media: { photo },
+  });
+  const comment = result.feed[0].comments[0];
+  assert.notEqual(comment.media, post.media);
+  for (const media of [post.media, comment.media]) {
+    const ref = Number(media.split(":")[1]);
+    assert.match((await call("photo", a, { ref })).photo, /^\/9j/);
+    await call("photo", c, { ref }, 403);
+    await call("photo", "", { ref }, 401);
+  }
+  const gif = await call("change", a, {
+    ...change,
+    delta: -10,
+    media: { gif: "Ab_123" },
+  });
+  assert.equal(gif.feed[0].media, "Ab_123");
+  assert.equal(gif.feed[0].body, "Bravo");
+});
