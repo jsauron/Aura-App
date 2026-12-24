@@ -75,14 +75,17 @@ Déployer le serveur avant de distribuer le nouveau client. Rejouer les contrôl
 
 ### Mises à jour iOS avec EAS Update
 
-Depuis `front/`, pour publier une modification JavaScript ou des ressources compatibles sur le canal partagé par les testeurs, remplacer le message par le résumé du changement.
+Les PR exécutent les contrôles **Backend** et **Mobile iOS** sans publier. Après fusion sur `main`, une modification dans `front/` déclenche aussi **EAS Update iOS** si les deux contrôles passent. Les changements du backend seul ne déclenchent pas cet envoi.
 
-```sh
-npx tsc --noEmit && npx expo lint
-npx eas-cli@latest update --platform ios --channel production --environment production --message "Résumé du changement"
-```
+#### Première activation
 
-Le push Git seul ne publie rien sur EAS Update. L’application vérifie les mises à jour au lancement, les télécharge en arrière-plan et les applique au démarrage suivant. Vérifier le canal et la version de runtime dans le tableau de bord Expo. Les builds 1 et 2 ne prennent pas en charge ce mécanisme.
+1. Déployer le dossier `back/` de `main` sur le projet Vercel existant. Vérifier depuis la racine avec `node .github/scripts/ios.mjs backend`. La route publique `GET /api/compatibility` annonce le contrat 1 et la capacité `media`. Elle ne teste pas l’état de Turso. Pour une nouvelle fonctionnalité qui dépend de l’API, faire évoluer la liste des capacités et les exigences dans `.github/scripts/ios.mjs` ensemble.
+2. Dans [Expo](https://expo.dev/settings/access-tokens), créer un jeton dédié, limité au compte `jsauron` avec le rôle Developer. Sur GitHub, dans **Settings → Environments → eas-ios-production**, vérifier que la seule branche autorisée est `main` et enregistrer le jeton comme secret d’environnement `EXPO_TOKEN`. Conserver la clé GIPHY dans l’environnement Expo `production`.
+3. Dans **Actions → Aura CI → Run workflow**, choisir `main` et laisser la case de publication décochée pour simuler. Pour diffuser après un blocage ou pour la première mise à jour, relancer sur `main` en cochant la case. Le déploiement du serveur à lui seul ne relance pas GitHub Actions.
+
+Le contrôle compare l’empreinte au dernier build iOS de distribution terminé sur EAS, sans confirmer sa disponibilité sur TestFlight. Il refuse une API incompatible, une configuration inattendue, un canal suspendu ou réparti entre plusieurs branches et un commit dépassé. Consulter l’étape en échec dans Actions. Aucun build natif ne démarre automatiquement.
+
+L’application vérifie les mises à jour au lancement, les télécharge en arrière-plan et les applique au démarrage suivant. Vérifier le canal et la version de runtime dans le tableau de bord Expo. Les builds 1 et 2 ne prennent pas en charge ce mécanisme.
 
 Si l’empreinte native change (module natif, configuration iOS, SDK), distribuer un nouveau build TestFlight avec `npx eas-cli@latest build --platform ios --profile production --auto-submit`. Les modifications du serveur nécessitent toujours un déploiement séparé. L’URL de production par défaut dans App.tsx doit rester cohérente avec eas.json et l’environnement EAS production.
 
@@ -112,7 +115,7 @@ Le client du build 3 mis à jour détecte la présence de feed dans la réponse 
 
 ### GIF dans les commentaires
 
-Créer une clé API iOS sur le [tableau de bord GIPHY](https://developers.giphy.com/dashboard/). Configurer `EXPO_PUBLIC_GIPHY_API_KEY` dans l’environnement production d’Expo puis publier avec `eas update --channel production --platform ios --environment production` depuis `front/`. Expo inclut cette clé client publique dans le bundle. Pour les essais locaux, utiliser `front/.env.local` (ignoré par Git). Sans clé, le bouton GIF est masqué.
+Créer une clé API iOS sur le [tableau de bord GIPHY](https://developers.giphy.com/dashboard/). Configurer `EXPO_PUBLIC_GIPHY_API_KEY` dans l’environnement production d’Expo puis utiliser le workflow Aura CI décrit plus haut. Expo inclut cette clé client publique dans le bundle. Pour les essais locaux, utiliser `front/.env.local` (ignoré par Git). Sans clé, le bouton GIF est masqué.
 
 Dans Activité → Feed → Commenter, toucher GIF, rechercher, sélectionner puis envoyer avec ou sans légende. Le commentaire stocke uniquement le marqueur `[GIF GIPHY identifiant]` et le texte éventuel dans les 280 caractères existants. Les anciens clients voient le marqueur en clair. GIPHY reçoit les recherches, les identifiants des GIF consultés et les événements de consultation, sélection et envoi associés à un identifiant aléatoire par installation. Les légendes et pseudos ne sont pas envoyés à GIPHY. Tenir compte de ces échanges dans les informations de confidentialité avant distribution publique.
 

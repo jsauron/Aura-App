@@ -1,6 +1,13 @@
 name: Aura CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publier sur le canal iOS production après vérification
+        type: boolean
+        required: true
+        default: false
   pull_request:
     branches: [main]
   push:
@@ -10,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: aura-ci-${{ github.event.pull_request.number || github.ref }}
+  group: aura-ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -32,11 +39,14 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm ci
+      - run: node --test ../.github/scripts/ios.test.mjs
       - run: npm test
       - run: npm run build
 
   mobile:
     name: Mobile iOS
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -49,6 +59,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- front/)
+          if [[ -n "$files" ]]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+        working-directory: .
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
@@ -58,3 +77,67 @@ jobs:
       - run: npx --no-install eslint .
       - run: node --test tests/*.cjs
       - run: npx --no-install expo export --platform ios
+
+  update:
+    name: EAS Update iOS
+    needs: [backend, mobile]
+    if: >-
+      github.repository == 'jsauron/Aura-App' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.mobile.outputs.changed == 'true'))
+    environment: eas-ios-production
+    concurrency: eas-ios-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: front
+    env:
+      EXPO_NO_DOTENV: "1"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_PUBLIC_API_URL: https://aura-api-eight-murex.vercel.app/api
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Vérifier le contrat Vercel
+        run: node ../.github/scripts/ios.mjs backend
+      - name: Installer les dépendances et le CLI validé
+        run: |
+          npm ci
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund eas-cli@28.5.0
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Vérifier le canal, le runtime et exporter avec la configuration de production
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [[ -z "$EXPO_TOKEN" ]]; then
+            echo "::error::Configurer EXPO_TOKEN dans eas-ios-production."
+            exit 1
+          fi
+          eas build:list --platform ios --channel production --build-profile production \
+            --distribution store --status finished --limit 1 --json --non-interactive > "$RUNNER_TEMP/builds.json"
+          eas channel:view production --json --non-interactive > "$RUNNER_TEMP/channel.json"
+          eas env:exec production --non-interactive 'env -u EXPO_TOKEN node ../.github/scripts/ios.mjs bundle'
+          test -s dist/metadata.json
+      - name: Vérifier que ce commit est toujours en tête de main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "::error::main a avancé. Relancer Aura CI sur la dernière version."
+            exit 1
+          fi
+          node ../.github/scripts/ios.mjs backend
+      - name: Publier uniquement le bundle vérifié
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          eas update --channel production --platform ios --environment production \
+            --skip-bundler --input-dir dist --non-interactive --message "Aura iOS · ${GITHUB_SHA:0:12}"
