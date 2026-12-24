@@ -424,3 +424,60 @@ test("Contestation du cercle : ami commun, motif, autorité et verdict unique", 
   await call("remove", b, { name: "alice2" });
   await call("circleAppeal", c, { ...appeal, ref: stale.id }, 403);
 });
+
+test("Réactions sur les commentaires texte et GIF, indépendantes du post", async () => {
+  const register = async (name) =>
+    (await call("register", "", { name, password: "abcdefgh", face: "🦊" }))
+      .token;
+  const a = await register("olivia"),
+    b = await register("louise"),
+    c = await register("iris");
+  const link = async (token, name, other, from) => {
+    await call("invite", token, { name });
+    await call("accept", other, { name: from });
+  };
+  await link(a, "louise", b, "olivia");
+  const post = async () =>
+    (await call("change", a, { name: "louise", delta: 5, reason: "Bravo" }))
+      .feed[0].id;
+  const other = await post(),
+    ref = await post();
+  await call("comment", a, { ref, body: "Pas mal" });
+  const comments = (
+    await call("comment", b, { ref, body: "[GIF GIPHY abc123]" })
+  ).feed[0].comments;
+  assert.deepEqual(comments[0].reactions, []);
+  const commentId = comments[1].commentId;
+  const request = { ref, commentId, emoji: "😂" };
+  await call("commentReact", c, request, 403);
+  await link(c, "louise", b, "iris");
+  await link(c, "olivia", a, "iris");
+  await call("commentReact", c, { ...request, ref: other }, 403);
+  await call("commentReact", c, { ...request, commentId: 99999 }, 403);
+  for (const emoji of ["ok", "", "😂😂", undefined, 42])
+    await call("commentReact", c, { ...request, emoji }, 400);
+  await call("commentReact", c, request);
+  await call("commentReact", c, request);
+  await call("commentReact", a, request);
+  const two = (await call("state", b)).feed[0];
+  assert.equal(two.comments[1].reactions.length, 2);
+  assert.deepEqual(two.comments[0].reactions, []);
+  assert.deepEqual(two.reactions, []);
+  await call("commentReact", c, { ...request, emoji: "👩🏽‍💻" });
+  await call("commentReact", a, { ...request, emoji: null });
+  const changed = (
+    await call("commentReact", b, {
+      ...request,
+      commentId: comments[0].commentId,
+      emoji: "😡",
+    })
+  ).feed[0];
+  assert.deepEqual(changed.comments[1].reactions, [
+    { name: "iris", emoji: "👩🏽‍💻" },
+  ]);
+  assert.deepEqual(changed.comments[0].reactions, [
+    { name: "louise", emoji: "😡" },
+  ]);
+  await call("remove", a, { name: "iris" });
+  await call("commentReact", c, request, 403);
+});

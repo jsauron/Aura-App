@@ -4,6 +4,7 @@ export const feedSchema = [
   "CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY, actor INTEGER, target INTEGER, kind TEXT, body TEXT, amount INTEGER, at INTEGER, eid INTEGER UNIQUE, milestones TEXT)",
   "CREATE TABLE IF NOT EXISTS reactions(post INTEGER, uid INTEGER, emoji TEXT, PRIMARY KEY(post,uid))",
   "CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY, post INTEGER, uid INTEGER, body TEXT, at INTEGER)",
+  "CREATE TABLE IF NOT EXISTS commentReactions(commentId INTEGER NOT NULL,uid INTEGER NOT NULL,emoji TEXT NOT NULL,PRIMARY KEY(commentId,uid))",
   "CREATE INDEX IF NOT EXISTS thread ON comments(post,id)",
 ];
 
@@ -67,9 +68,11 @@ export async function readFeed(all, id) {
  SELECT p.id,p.actor,p.target,a.name AS author,b.name AS recipient,p.kind,p.body,p.amount,p.at,p.milestones,f.decision, (${contestable}) AS canAppeal,
  (SELECT json_group_array(json_object('name',u.name,'emoji',r.emoji))
   FROM reactions r JOIN users u ON u.id=r.uid WHERE r.post=p.id) AS reactions,
- (SELECT json_group_array(json_object('name',name,'body',body,'at',at))
- FROM (SELECT u.name,c.body,c.at FROM comments c JOIN users u ON u.id=c.uid
- WHERE c.post=p.id ORDER BY c.id DESC LIMIT 50)) AS comments
+ (SELECT json_group_array(json_object('commentId',thread.id,'name',thread.name,'body',thread.body,'at',thread.at,
+ 'reactions',(SELECT json_group_array(json_object('name',viewer.name,'emoji',cr.emoji))
+ FROM commentReactions cr JOIN users viewer ON viewer.id=cr.uid WHERE cr.commentId=thread.id)))
+ FROM (SELECT c.id,u.name,c.body,c.at FROM comments c JOIN users u ON u.id=c.uid
+ WHERE c.post=p.id ORDER BY c.id DESC LIMIT 50) thread) AS comments
  FROM visible p LEFT JOIN feedback f ON f.eid=p.eid JOIN users a ON a.id=p.actor JOIN users b ON b.id=p.target
  ORDER BY p.at DESC,p.id DESC LIMIT 50`,
     id,
@@ -91,6 +94,34 @@ export async function interact({ one, run, check }, id, b, validateEmoji) {
     b.ref,
   );
   check(post, "Cette publication est indisponible.", 403);
+  if (b.action === "commentReact") {
+    check(Number.isSafeInteger(b.commentId), "Commentaire invalide");
+    check(
+      await one(
+        "SELECT 1 FROM comments WHERE id=? AND post=?",
+        b.commentId,
+        post.id,
+      ),
+      "Commentaire indisponible.",
+      403,
+    );
+    if (b.emoji === null) {
+      await run(
+        "DELETE FROM commentReactions WHERE commentId=? AND uid=?",
+        b.commentId,
+        id,
+      );
+    } else {
+      validateEmoji(b.emoji);
+      await run(
+        "INSERT INTO commentReactions(commentId,uid,emoji) VALUES(?,?,?) ON CONFLICT(commentId,uid) DO UPDATE SET emoji=excluded.emoji",
+        b.commentId,
+        id,
+        b.emoji,
+      );
+    }
+    return;
+  }
   if (b.action === "comment") {
     const body = typeof b.body === "string" && b.body.trim();
     check(
