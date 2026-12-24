@@ -172,7 +172,7 @@ export function Effects({
   const snapshot = JSON.stringify({
     score: score === undefined ? "—" : String(score),
     title: score === undefined ? "Ouvre Aura" : title,
-    recent: (events ?? []).slice(0, 3).map((e) => ({
+    recent: (events ?? []).slice(0, 1).map((e) => ({
       name: e.name,
       delta: e.delta,
       time: new Date(e.at).toLocaleTimeString("fr-FR", {
@@ -181,7 +181,11 @@ export function Effects({
       }),
     })),
     podium: weekly?.slice(0, 3) ?? [],
-    rank: index < 0 ? "" : "Moi · #" + (index + 1),
+    viewer: name ?? "",
+    rank:
+      index < 0
+        ? ""
+        : (index === 0 ? "1er" : index + 1 + "e") + " sur " + weekly?.length,
   });
   useEffect(() => {
     if (!native) return;
