@@ -1,3 +1,4 @@
+import type { Comment } from "./CommentReactions";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -363,12 +364,14 @@ export function CommentBox({
 }
 
 export function Thread({
+  renderReactions,
   comments,
   ink,
   muted,
   header,
 }: {
-  comments: { name: string; body: string; at: number }[];
+  comments: Comment[];
+  renderReactions: (comment: Comment) => React.ReactNode;
   ink: string;
   muted: string;
   header: (at: number) => string;
@@ -381,7 +384,7 @@ export function Thread({
       {rows.map((c, i) => {
         const gif = c.id ? current?.gifs.find((g) => g.id === c.id) : null;
         return (
-          <View key={c.at + "-" + i} style={{ gap: 4 }}>
+          <View key={c.commentId ?? c.at + "-" + i} style={{ gap: 4 }}>
             <Text style={{ color: muted, fontSize: 13 }}>
               @{c.name} · {header(c.at)}
             </Text>
@@ -408,6 +411,7 @@ export function Thread({
             {!!c.text && (
               <Text style={{ color: ink, fontSize: 16 }}>{c.text}</Text>
             )}
+            {renderReactions(c)}
           </View>
         );
       })}

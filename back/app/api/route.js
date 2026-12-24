@@ -567,7 +567,7 @@ export async function POST(req) {
       );
       return json(await state(id, token));
     }
-    if (action === "comment" || action === "feedReact") {
+    if (["comment", "feedReact", "commentReact"].includes(action)) {
       await withTx(() => interact({ one, run, check }, id, b, validateEmoji));
       return json(await state(id, token));
     }

@@ -1,3 +1,4 @@
+import { CommentReactions, type Comment } from "./CommentReactions";
 import { CommentBox, Thread } from "./GifComments";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -26,7 +27,7 @@ export type Post = {
   canAppeal?: number;
   decision?: string | null;
   reactions: { name: string; emoji: string }[];
-  comments: { name: string; body: string; at: number }[];
+  comments: Comment[];
 };
 type Props = {
   dark: boolean;
@@ -375,6 +376,26 @@ function Card({
             <>
               <Thread
                 comments={p.comments}
+                renderReactions={(c) =>
+                  c.commentId !== undefined &&
+                  c.reactions && (
+                    <CommentReactions
+                      reactions={c.reactions}
+                      me={me}
+                      ink={ink}
+                      muted={muted}
+                      accent={accent}
+                      busy={busy}
+                      send={(emoji) =>
+                        call("commentReact", {
+                          ref: p.id,
+                          commentId: c.commentId,
+                          emoji,
+                        })
+                      }
+                    />
+                  )
+                }
                 ink={ink}
                 muted={muted}
                 header={(at) => day(at) + " à " + time(at)}
