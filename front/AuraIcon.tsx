@@ -3,34 +3,20 @@ import { Alert, AppState, Switch, Text, View } from "react-native";
 import * as Secure from "expo-secure-store";
 import { native } from "./Extras";
 
-export function iconFor(score: number) {
-  return score <= -750
-    ? "Night"
-    : score < 0
-      ? "Ruby"
-      : score === 0
-        ? "Mist"
-        : score < 250
-          ? null
-          : score < 500
-            ? "Nova"
-            : score < 750
-              ? "Mint"
-              : "Sun";
-}
-let switching = false;
-async function applyIcon(score: number) {
+import { desiredIcon } from "./iconCalendar";
+let switching = Promise.resolve();
+async function applyIcon(
+  score: number,
+  enabled: boolean,
+  active: () => boolean,
+) {
   if (!native) throw new Error("iOS requis");
-  if (switching) return;
-  switching = true;
-  try {
-    const icons = await import("expo-alternate-app-icons");
-    if (!icons.supportsAlternateIcons) throw new Error("Non pris en charge");
-    const name = iconFor(score);
-    if (icons.getAppIconName() !== name) await icons.setAlternateAppIcon(name);
-  } finally {
-    switching = false;
-  }
+  const icons = await import("expo-alternate-app-icons");
+  if (!active() || AppState.currentState !== "active") return;
+  if (!icons.supportsAlternateIcons) throw new Error("Non pris en charge");
+  const current = icons.getAppIconName();
+  const name = desiredIcon(new Date(), score, enabled, current);
+  if (current !== name) await icons.setAlternateAppIcon(name);
 }
 export function useAuraIcon(id: number | undefined, score: number | undefined) {
   const key = id ? "aura.autoIcon." + id : null;
@@ -58,24 +44,33 @@ export function useAuraIcon(id: number | undefined, score: number | undefined) {
     };
   }, [key]);
   useEffect(() => {
-    if (!enabled || score === undefined) return;
+    if (enabled === null || score === undefined) return;
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const sync = () => {
-      if (AppState.currentState === "active")
-        void applyIcon(score)
-          .then(() => {
-            if (live) setError(false);
-          })
-          .catch(() => {
-            if (live) setError(true);
-          });
+      clearTimeout(timer);
+      if (!live || AppState.currentState !== "active") return;
+      switching = switching
+        .then(() => applyIcon(score, enabled, () => live))
+        .then(() => {
+          if (live) setError(false);
+        })
+        .catch(() => {
+          if (live) setError(true);
+        });
+      const now = new Date();
+      const midnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+      );
+      timer = setTimeout(sync, midnight.getTime() - now.getTime() + 250);
     };
     sync();
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") sync();
-    });
+    const sub = AppState.addEventListener("change", sync);
     return () => {
       live = false;
+      clearTimeout(timer);
       sub.remove();
     };
   }, [enabled, score]);
@@ -118,7 +113,7 @@ export function IconControl({
         {setting.error
           ? "Icône indisponible. Réessaie à la prochaine ouverture."
           : setting.enabled
-            ? "L’icône suit ton aura à l’ouverture et quand ton score change. iOS peut afficher une confirmation."
+            ? "L’icône suit ton aura et les fêtes à l’ouverture. iOS peut afficher une confirmation."
             : "L’icône reste la même quand ton aura change."}
       </Text>
     </View>

@@ -78,6 +78,14 @@
           {
             "name": "Mist",
             "ios": "./assets/Mist.png"
+          },
+          {
+            "name": "Noel",
+            "ios": "./assets/Noel.png"
+          },
+          {
+            "name": "Reveillon",
+            "ios": "./assets/Reveillon.png"
           }
         ]
       ]
