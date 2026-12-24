@@ -551,3 +551,11 @@ test("Médias privés sur les points et les commentaires", async () => {
   assert.equal(gif.feed[0].media, "Ab_123");
   assert.equal(gif.feed[0].body, "Bravo");
 });
+
+test("Compatibilité publique sans session ni données utilisateur", async () => {
+  const { GET } = await import("./app/api/compatibility/route.js");
+  const res = await GET();
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await res.json(), { contract: 1, features: ["media"] });
+});
