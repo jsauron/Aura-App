@@ -1,7 +1,7 @@
 import {
   Media,
   MediaContext,
-  MediaPicker,
+  MediaField,
   attachmentData,
   type Attachment,
 } from "./GifComments";
@@ -1089,16 +1089,20 @@ function Home({ session }: { session: ReturnType<typeof useSession> }) {
                             busy={busy}
                             dark={dark}
                           />
-                          {field("Justification", reason, R)}
-                          {data.supportsMedia && (
-                            <MediaPicker
-                              key={f.id}
-                              {...socialProps}
-                              preparing={setPreparing}
-                              value={attachment}
-                              choose={setAttachment}
-                            />
-                          )}
+                          <MediaField
+                            key={f.id}
+                            kind="reason"
+                            text={reason}
+                            onChangeText={R}
+                            ink={ink}
+                            accent={accent}
+                            dark={dark}
+                            muted={muted}
+                            busy={busy}
+                            preparing={setPreparing}
+                            value={attachment}
+                            choose={setAttachment}
+                          />
                           {data.feed &&
                             txt("Visible par vos amis en commun.", 13, muted)}
                           {!preparing &&
