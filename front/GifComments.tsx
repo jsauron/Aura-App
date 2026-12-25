@@ -13,8 +13,10 @@ import {
   Pressable,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
+import Svg, { Circle, Path, Rect } from "react-native-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   configured,
@@ -248,44 +250,56 @@ function MediaButton({
   label,
   press,
   busy,
-  color,
+  children,
 }: {
   label: string;
   press: () => void;
   busy: boolean;
-  color: string;
+  children: React.ReactNode;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       disabled={busy}
       onPress={press}
-      style={{
-        minHeight: 44,
+      style={({ pressed }) => ({
+        width: 44,
+        height: 44,
         justifyContent: "center",
-        paddingHorizontal: 14,
-        borderRadius: 18,
-        backgroundColor: "#9485cf21",
-      }}
+        alignItems: "center",
+        opacity: pressed || busy ? 0.5 : 1,
+      })}
     >
-      <Text style={{ fontWeight: "700", color: color }}>{label}</Text>
+      {children}
     </Pressable>
   );
 }
 
-export function MediaPicker({
+export function MediaField({
+  kind,
+  text,
+  onChangeText,
   value,
   preparing,
   choose,
   busy,
   ...theme
 }: Theme & {
+  kind: "reason" | "comment";
+  text: string;
+  onChangeText: (text: string) => void;
   value: Attachment;
   preparing: (v: boolean) => void;
   choose: (v: Attachment) => void;
   busy: boolean;
 }) {
   const { enabled } = React.useContext(MediaContext);
+  const { width, fontScale } = useWindowDimensions();
+  const comment = kind === "comment";
+  const compact = width < 370 || fontScale > 1.1;
+  const allowGif = configured && (comment || enabled);
+  const { accent, dark, ink, muted } = theme;
   const [open, show] = useState(false);
   const [loading, setLoading] = useState(false);
   const current = useRef(true);
@@ -328,12 +342,22 @@ export function MediaPicker({
       }
     }
   }
-  const buttonProps = { busy: busy || loading, color: theme.accent };
-  if (!enabled && !configured) return null;
+  const disabled = busy || loading;
   return (
-    <View style={row}>
-      {value ? (
-        <>
+    <View
+      style={{
+        flex: comment ? 1 : undefined,
+        minWidth: 0,
+        backgroundColor: "#9485cf21",
+        borderColor: dark ? "#e4ddff25" : "#917dcb36",
+        borderWidth: 1,
+        borderRadius: comment ? 24 : 20,
+        paddingLeft: 14,
+        paddingRight: 4,
+      }}
+    >
+      {value && (
+        <View style={{ ...row, paddingTop: 10 }}>
           <Image
             source={
               "gif" in value
@@ -342,33 +366,115 @@ export function MediaPicker({
             }
             resizeMode="contain"
             accessibilityLabel="Aperçu de la pièce jointe"
-            style={{ width: 144, height: 108, borderRadius: 14 }}
+            style={{ width: 76, height: 60, borderRadius: 12 }}
           />
           <MediaButton
-            {...buttonProps}
-            label="Retirer"
+            busy={disabled}
+            label="Retirer la pièce jointe"
             press={() => choose(null)}
-          />
-        </>
-      ) : loading ? (
-        <ActivityIndicator color={theme.accent} />
-      ) : (
-        <>
-          {enabled && (
-            <MediaButton {...buttonProps} label="Photo" press={selectPhoto} />
-          )}
-          {configured && (
-            <MediaButton
-              {...buttonProps}
-              label="GIF"
-              press={() => {
-                Keyboard.dismiss();
-                show(true);
-              }}
-            />
-          )}
-        </>
+          >
+            <Svg width={22} height={22} viewBox="0 0 24 24">
+              <Circle cx={12} cy={12} r={11} fill="#9485cf35" />
+              <Path
+                d="M8 8l8 8m0-8-8 8"
+                stroke={ink}
+                strokeWidth={2}
+                strokeLinecap="round"
+              />
+            </Svg>
+          </MediaButton>
+        </View>
       )}
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <TextInput
+          style={{
+            flex: 1,
+            minWidth: 0,
+            minHeight: comment ? 46 : 48,
+            maxHeight: 130,
+            fontSize: 16,
+            color: ink,
+            paddingVertical: 12,
+            paddingHorizontal: 0,
+          }}
+          accessibilityLabel={comment ? "Ton commentaire" : "Justification"}
+          placeholder={
+            comment
+              ? compact
+                ? "Commenter…"
+                : "Ton commentaire…"
+              : "Justification"
+          }
+          placeholderTextColor={muted}
+          maxLength={comment ? 280 : 140}
+          autoCapitalize={comment ? "sentences" : "none"}
+          autoCorrect={comment}
+          multiline
+          value={text}
+          onChangeText={onChangeText}
+          editable={!busy}
+        />
+        {enabled && (
+          <MediaButton
+            label="Ajouter une photo"
+            busy={disabled}
+            press={selectPhoto}
+          >
+            {loading ? (
+              <ActivityIndicator
+                accessibilityLabel="Préparation de la photo"
+                color={accent}
+              />
+            ) : (
+              <Svg
+                width={23}
+                height={23}
+                viewBox="0 0 24 24"
+                stroke={accent}
+                strokeWidth={1.8}
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <Rect x={2.5} y={3.5} width={19} height={17} rx={4} />
+                <Circle cx={8.3} cy={9} r={1.65} />
+                <Path d="M3 17l4.1-4a1.8 1.8 0 0 1 2.5 0l1.8 1.8 4-4a2 2 0 0 1 2.8 0l3.1 3.1" />
+              </Svg>
+            )}
+          </MediaButton>
+        )}
+        {allowGif && (
+          <MediaButton
+            label="Ajouter un GIF"
+            busy={disabled}
+            press={() => {
+              Keyboard.dismiss();
+              show(true);
+            }}
+          >
+            <View
+              style={{
+                borderRadius: 5,
+                borderColor: accent,
+                borderWidth: 1.5,
+                paddingHorizontal: 3,
+              }}
+            >
+              <Text
+                maxFontSizeMultiplier={1.15}
+                style={{
+                  color: accent,
+                  fontSize: 12,
+                  lineHeight: 17,
+                  fontWeight: "700",
+                }}
+              >
+                GIF
+              </Text>
+            </View>
+          </MediaButton>
+        )}
+      </View>
       {open && (
         <Picker
           {...theme}
@@ -470,51 +576,37 @@ export function CommentBox({
   const [draft, write] = useState("");
   const [preparing, setPreparing] = useState(false);
   if (!visible) return null;
-  const { ink, accent, muted } = theme;
+  const { accent, muted, dark } = theme;
   const gif = attachment && "gif" in attachment ? attachment.gif : null;
   const photo = attachment && "photo" in attachment ? attachment : undefined;
   const body = encode(gif, draft);
   const valid = !preparing && !!(body || photo) && body.length <= 280 && !busy;
   return (
     <View style={{ gap: 6 }}>
-      <MediaPicker
-        {...theme}
-        busy={busy}
-        preparing={setPreparing}
-        value={attachment}
-        choose={setAttachment}
-      />
       <View style={row}>
-        <View
-          style={{
-            ...row,
-            flex: 1,
-            backgroundColor: "#9485cf21",
-            borderRadius: 18,
-            paddingLeft: 12,
-          }}
-        >
-          <TextInput
-            style={{
-              flex: 1,
-              fontSize: 16,
-              color: ink,
-              minHeight: 46,
-              maxHeight: 130,
-              paddingVertical: 12,
-            }}
-            placeholder="Ton commentaire…"
-            placeholderTextColor={muted}
-            maxLength={280}
-            multiline
-            value={draft}
-            onChangeText={write}
-            editable={!busy}
-          />
-        </View>
+        <MediaField
+          {...theme}
+          kind="comment"
+          text={draft}
+          onChangeText={write}
+          busy={busy}
+          preparing={setPreparing}
+          value={attachment}
+          choose={setAttachment}
+        />
         <Pressable
           accessibilityRole="button"
-          style={{ minHeight: 44, justifyContent: "center" }}
+          accessibilityLabel="Envoyer le commentaire"
+          accessibilityState={{ disabled: !valid }}
+          style={({ pressed }) => ({
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: accent,
+            opacity: valid ? (pressed ? 0.65 : 1) : 0.5,
+          })}
           disabled={!valid}
           onPress={async () => {
             if (valid && (await send(body, photo))) {
@@ -524,9 +616,16 @@ export function CommentBox({
             }
           }}
         >
-          <Text style={{ color: valid ? accent : muted, fontWeight: "600" }}>
-            Envoyer
-          </Text>
+          <Svg width={23} height={23} viewBox="0 0 24 24">
+            <Path
+              d="M12 20V4m-7 7 7-7 7 7"
+              stroke={dark ? "#17132b" : "#fff"}
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+          </Svg>
         </Pressable>
       </View>
       {body.length > 280 && (
